@@ -1,0 +1,82 @@
+{
+  "name": "dsh-wallpaper-studio",
+  "version": "0.3.2-apple.2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiaojiuop/dsh-wallpaper-studio-apple.git"
+  },
+  "homepage": "https://github.com/xiaojiuop/dsh-wallpaper-studio-apple#readme",
+  "bugs": {
+    "url": "https://github.com/xiaojiuop/dsh-wallpaper-studio-apple/issues"
+  },
+  "description": "动态壁纸 for DeepSeek Harness (DSH)：Apple HIG 风格设置卡片，上传图片/视频或直链做全屏壁纸，支持填充模式、场景预设、配置导入导出与逐项透明度控制。",
+  "author": {
+    "name": "xiaojiuop",
+    "email": "3262853798@qq.com"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "wallpaper",
+    "background",
+    "transparency",
+    "apple-hig"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "icon": "./icon.png",
+  "engines": {
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.5"
+  },
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.png",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "icon.png",
+    "locale/*.json",
+    "src",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "selfcheck": "node scripts/selfcheck.cjs",
+    "check": "node scripts/check-client-bundle.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "progress": "node scripts/progress-check.cjs"
+  }
+}
