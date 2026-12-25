@@ -1,5 +1,5 @@
 # dsh-wallpaper-studio — bundle patch layer.
-# `dsh plugin --profile web add` composes this layer, so the host loader puts
+# `dsh plugin --profile <name> add` composes this layer, so the host loader puts
 # the package into the plugin tree and the ClientModuleRegistry can then
 # discover its `dsh.client` browser half.
 

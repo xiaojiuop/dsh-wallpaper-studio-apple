@@ -1,6 +1,6 @@
 {
   "name": "dsh-wallpaper-studio",
-  "version": "0.3.2-apple.1",
+  "version": "0.3.2-apple.2",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xiaojiuop/dsh-wallpaper-studio-apple.git"
@@ -9,7 +9,7 @@
   "bugs": {
     "url": "https://github.com/xiaojiuop/dsh-wallpaper-studio-apple/issues"
   },
-  "description": "动态壁纸 for DeepSeek Harness (DSH)：Apple HIG 风格设置卡片，上传图片/视频做全屏壁纸，支持填充模式、场景预设、配置导入导出与逐项透明度控制。",
+  "description": "动态壁纸 for DeepSeek Harness (DSH)：Apple HIG 风格设置卡片，上传图片/视频或直链做全屏壁纸，支持填充模式、场景预设、配置导入导出与逐项透明度控制。",
   "author": {
     "name": "xiaojiuop",
     "email": "3262853798@qq.com"
@@ -28,7 +28,8 @@
   "main": "lib/index.js",
   "icon": "./icon.png",
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": "^0.3.0-rc.5"
   },
   "exports": {
     ".": {
@@ -37,6 +38,8 @@
     "./client": {
       "default": "./lib/client.js"
     },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.png",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
@@ -48,7 +51,8 @@
     "locale/*.json",
     "src",
     "scripts",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
@@ -57,9 +61,11 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-settings-plugins"
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },
@@ -69,5 +75,8 @@
     "check": "node scripts/check-client-bundle.mjs",
     "smoke": "node scripts/smoke.mjs",
     "progress": "node scripts/progress-check.cjs"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
