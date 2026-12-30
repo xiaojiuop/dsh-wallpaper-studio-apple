@@ -23,26 +23,26 @@ DeepSeek Harness（DSH）的动态壁纸插件：把图片或视频铺满整个�
 
 ## 安装
 
-兼容 DSH `^0.3.0-rc.5`（在 `0.3.0-rc.5` 上验证）。`--profile desktop` 对应桌面版，`dsh web` 用户换成 `--profile web`。
+不限制 DSH 版本（`engines.dsh: "*"`，在 `0.4.0-rc.2` 上验证）。`--profile desktop` 对应桌面版，`dsh web` 用户换成 `--profile web`。
 
 ### 线上安装（推荐，预构建包，无需现场编译）
 
 ```bash
 # 方式一：GitHub Release 预构建 tarball
-dsh plugin --profile desktop add https://github.com/xiaojiuop/dsh-wallpaper-studio-apple/releases/download/v0.3.2-apple.2/dsh-wallpaper-studio-0.3.2-apple.2.tgz
+dsh plugin --profile desktop add https://github.com/xiaojiuop/dsh-wallpaper-studio-apple/releases/download/v0.3.2-apple.3/dsh-wallpaper-studio-0.3.2-apple.3.tgz
 
 # 方式二：GitHub 源码安装（lib/ 已入库，无 prepare 构建脚本）
-dsh plugin --profile desktop add github:xiaojiuop/dsh-wallpaper-studio-apple#v0.3.2-apple.2
+dsh plugin --profile desktop add github:xiaojiuop/dsh-wallpaper-studio-apple#v0.3.2-apple.3
 ```
 
-也可以在界面里安装：**插件 → 添加插件**，粘贴上面的 tarball 地址或 `github:xiaojiuop/dsh-wallpaper-studio-apple#v0.3.2-apple.2`，安装后启用。
+也可以在界面里安装：**插件 → 添加插件**，粘贴上面的 tarball 地址或 `github:xiaojiuop/dsh-wallpaper-studio-apple#v0.3.2-apple.3`，安装后启用。
 
 装完重启宿主（客户端 bundle 在启动时组装；已开启 HMR 的宿主也可在插件页重载）。客户端入口随 `dsh.client` 自动注册到设置卡片与设置侧栏。
 
 ### 本地 tgz
 
 ```bash
-dsh plugin --profile desktop add ./dsh-wallpaper-studio-0.3.2-apple.2.tgz
+dsh plugin --profile desktop add ./dsh-wallpaper-studio-0.3.2-apple.3.tgz
 ```
 
 > 包名 `dsh-wallpaper-studio` 的 npm 版本已撤下；线上安装请用上面的 GitHub Release / GitHub 地址。

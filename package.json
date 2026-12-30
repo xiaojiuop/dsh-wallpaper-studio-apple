@@ -1,6 +1,6 @@
 {
   "name": "dsh-wallpaper-studio",
-  "version": "0.3.2-apple.2",
+  "version": "0.3.2-apple.3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xiaojiuop/dsh-wallpaper-studio-apple.git"
@@ -29,7 +29,7 @@
   "icon": "./icon.png",
   "engines": {
     "node": ">=22",
-    "dsh": "^0.3.0-rc.5"
+    "dsh": "*"
   },
   "exports": {
     ".": {
