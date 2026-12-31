@@ -1,63 +1,119 @@
-/**
- * dsh-wallpaper-studio — 浏览器半（client bundle 源文件）
- * -------------------------------------------------------------------------
- * 这个文件不是 ESM 模块，也不会被 tsc 编译：`scripts/build-client.mjs` 会把它
- * 原样包进 DSH 的「惰性 CJS 闭包工厂」外壳里（banner + intro + footer），产物是
- * `lib/client.js`。因此这里使用 `require('react')`，由外壳注入的 require 解析
- * 平台共享模块（react 是 platform.ts 白名单里的成员，也是本插件唯一的平台依赖）。
- *
- * 本插件只做壁纸：铺壁纸层、把设置投影成宿主的 alias 设计令牌、提供设置卡片与
- * 主区面板。早先内嵌的 Islands 浮岛皮肤已整体摘除 —— 没有 `src/islands` 切片、
- * 没有皮肤注入、也不再产出任何 `--isl-*` 变量。需要玻璃皮肤请单独安装
- * dsh-islands-ui，两者不再共享一份透明度。
- *
- * 设计边界（遵循 DSH 插件前端三条硬限制）：
- *  - 只用增量槽位：`plugins.bundle.config`（包详情页配置区，0.2.x）/ `settings.plugin.item`
- *    （旧版设置页，按 boot graph 自动二选一），以及 `main`（keyed，仅 key=wallpaper-studio，
- *    供设置卡片里的「面板」按钮打开整页控制台）；
- *  - 不替换 root / sidebar / rightbar / conversation 等父级 single 槽位；
- *  - 平台模块一律走外壳注入的 require。
- */
-
+/* dsh-wallpaper-studio — client bundle (lazy CJS closure factory). */
 'use strict';
-
 const React = require('react');
 const h = React.createElement;
 
 const PLUGIN_ID = 'dsh-wallpaper-studio';
 const NS = 'dsh-wallpaper-studio';
 const PANEL_ID = 'wallpaper-studio';
+const HUD_ID = 'dsh-wallpaper-studio.hud';
 const STYLE_ID = 'dws-base-style';
-const TOKENS_STYLE_ID = 'dws-tokens';
 const LAYER_ID = 'dws-bg';
-const GLASS_ATTR = 'data-dws-glass';
-const SETTINGS_DIALOG_SELECTOR = '[role="dialog"][data-shortcut-modal="settings"]';
-const FOREGROUND_PROPS = ['color', '-webkit-text-fill-color', 'fill', 'stroke', 'caret-color', 'text-decoration-color', 'border-color', 'outline-color', 'column-rule-color', 'text-emphasis-color'];
-const FOREGROUND_TOKEN_REF = /var\(\s*(--dsw-[a-z0-9-]+)/g;
-const STORAGE_KEY = 'dsh-wallpaper-studio:v1';
+const STORAGE_KEY = 'dsh-wallpaper-studio:v2';
+const LEGACY_KEY = 'dsh-wallpaper-studio:v1';
 const DB_NAME = 'dsh-wallpaper-studio-db';
 const DB_STORE = 'media';
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_UPLOAD_FILES = 12;
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined';
+const LIVE_FRAME_MS = 1000 / 30;
+const FG_PROPS = ['color', '-webkit-text-fill-color', 'fill', 'stroke', 'caret-color', 'text-decoration-color'];
+const FG_TOKEN_REF = /var\(\s*(--dsw-[a-z0-9-]+)/g;
 
-
-/* ======================================================================
- * 文案
- * ==================================================================== */
 
 const zh = {
   nav: '动态壁纸',
-  wallpaperStudio: '动态壁纸',
-  subtitle: '动态壁纸 · 背景效果 · 界面通透',
-  toggle: '启用',
-  offHint: '已关闭，界面恢复原生外观。',
-  openPanel: '打开动态壁纸全屏面板',
-  panelShort: '面板',
+  title: '动态壁纸工作室',
+  subtitle: '实时壁纸 · 通透引擎 · 主题安全',
+  enabled: '启用壁纸',
+  offHint: '已关闭，界面恢复原生外观；参数仍可预先调整。',
+  turnOn: '立即启用',
+  openPanel: '打开全屏控制台',
+  panel: '面板',
   closePanel: '返回对话',
-  enableWallpaper: '启用壁纸',
-  panelHint: '入口在「设置 → 已安装插件 → 动态壁纸」。所有改动即时生效并自动保存在这台电脑的浏览器里。',
-  saveFailedDetail: '保存失败：改动只在本次会话生效，请检查浏览器存储权限或可用空间。',
+  scenePresets: '场景预设',
+  sceneRead: '阅读',
+  sceneImmersive: '沉浸',
+  sceneGlass: '玻璃',
+  sceneCalm: '柔和',
+  sceneCinema: '影院',
+  secLive: '内置实时场景',
+  liveAurora: '极光',
+  liveSilk: '绸缎',
+  liveDune: '沙丘',
+  liveTide: '潮汐',
+  liveNebula: '星云',
+  liveEmber: '熔金',
+  liveMeta: '实时着色器场景 · 零素材',
+  urlMeta: 'http(s) 直链',
+  kindScene: '实时场景',
+  kindImage: '图片',
+  kindVideo: '视频',
+  kindNone: '未选择',
+  secLibrary: '壁纸来源',
+  uploadImage: '上传图片',
+  uploadVideo: '上传视频',
+  dropHint: '把图片或视频拖到这里，或点上方按钮批量上传',
+  urlPlaceholder: '粘贴 http(s) 图片或视频直链',
+  load: '添加',
+  remove: '移除',
+  clear: '删除',
+  current: '当前',
+  none: '无壁纸',
+  loading: '载入中…',
+  missing: '文件已丢失',
+  slideshow: '自动轮播',
+  slideshowInterval: '轮播间隔（分钟）',
+  slideshowShuffle: '随机顺序',
+  parallax: '指针视差',
+  parallaxDesc: '壁纸随鼠标轻微位移，增加纵深感。',
+  timeTint: '时段光影',
+  timeTintDesc: '按清晨 / 白昼 / 黄昏 / 深夜叠加环境光色。',
+  secEffect: '画面效果',
+  secEffectSub: '可见度、模糊、遮罩与氛围',
+  grade: '调色预设',
+  gradeDesc: '只作用于壁纸画面，不影响界面文字。',
+  gradeNone: '原色',
+  gradeCinema: '电影',
+  gradeWarm: '暖调',
+  gradeCool: '冷调',
+  gradeMono: '黑白',
+  transition: '切换过渡',
+  transitionDesc: '壁纸更换时的进场方式。',
+  transFade: '淡入淡出',
+  transZoom: '缩放溶解',
+  transNone: '无',
+  nextWallpaper: '下一张',
+  wallOpacity: '壁纸可见度',
+  blur: '背景模糊',
+  autoScrim: '按壁纸明暗自动补遮罩',
+  autoScrimDesc: '取样壁纸亮度，保证文字始终可读。',
+  grain: '胶片颗粒',
+  vignette: '暗角',
+  glow: '环境光晕',
+  secAlpha: '界面通透与磨砂',
+  secAlphaSub: '只改背景令牌，文字与强调色不动',
+  baseAlpha: '主背景遮底',
+  surfaceAlpha: '面板不透明度',
+  inputAlpha: '输入框不透明度',
+  menuAlpha: '弹层不透明度',
+  glassBlur: '磨砂玻璃强度',
+  contrastNote: '文字与强调色始终保持不透明，自动维持可读对比度。',
+  readable: '一键恢复可读',
+  secAdvanced: '高级',
+  entryLocation: '入口展示位置',
+  entryLocationDesc: '选择动态壁纸入口的展示位置（至少保留一处，防止无法打开面板）。',
+  entryBoth: '两边显示',
+  entrySidebar: '仅侧边栏',
+  entrySettings: '仅设置',
+  exportConfig: '导出配置',
+  importConfig: '导入配置',
+  configExported: '配置已导出',
+  configImported: '配置已导入',
+  importFailed: '配置读取失败',
+  resetAll: '恢复默认',
+  saveFailedDetail: '保存失败：改动仅在本次会话生效，请检查浏览器存储权限或可用空间。',
   uploadFailed: '壁纸读取失败',
   fileTooLarge: '文件过大',
   unsupportedType: '不支持的文件格式',
@@ -65,1032 +121,1517 @@ const zh = {
   storageFailed: '存储失败',
   invalidUrl: '请输入有效的 http(s) 图片或视频直链',
   loadFailed: '加载失败',
-  fileMissing: '文件已丢失',
   imageLimit: '图片上限 50 MB',
   videoLimit: '视频上限 200 MB',
-  shareMediaHint: '配置只保存在这台电脑的浏览器里，不会同步到其他设备。',
-  secWallpaper: '动态壁纸',
-  uploadImage: '上传图片',
-  uploadVideo: '上传视频',
-  urlPlaceholder: '或粘贴图片 / 视频直链',
-  load: '加载',
-  clear: '移除',
-  current: '当前',
-  none: '无壁纸',
-  loading: '载入中…',
-  uploadHint: '图片 JPG / PNG / WebP / GIF，视频 MP4 / WebM（静音循环播放）。文件只留在这台电脑的浏览器里，不会上传到任何服务器。',
-  resetAll: '恢复默认',
-  secEffect: '背景效果',
-  wallOpacity: '壁纸可见度',
-  blur: '背景模糊',
-  uiBlur: '界面磨砂',
-  scrim: '遮罩暗度',
-  baseAlpha: '主背景遮底',
-  secAlpha: '界面通透',
-  surfaceAlpha: '面板不透明度',
-  inputAlpha: '输入框不透明度',
-  menuAlpha: '弹层不透明度',
-  uploadHintShort: '格式与说明',
-  moreHint: '更多说明',
-  hint: '每一项都可以直接输入数字，或用鼠标点 / 拖进度条。壁纸铺在界面最底层，「主背景遮底 / 面板 / 输入框 / 弹层」四档不透明度各自独立。壁纸偏亮时把「遮罩暗度」调高一点，正文更清楚；想让正文压在图上也清楚、又不想把壁纸糊成一片，就调「界面磨砂」——它只模糊面板背后那一层。',
-  fit: '填充方式',
-  fitCover: '填充',
-  fitContain: '适应',
-  fitTile: '平铺',
-  scenePresets: '场景',
-  sceneRead: '阅读',
-  sceneImmersive: '沉浸',
-  sceneGlass: '玻璃',
-  sceneCalm: '柔和',
-  exportConfig: '导出配置',
-  importConfig: '导入配置',
-  configExported: '配置已导出',
-  configImported: '配置已导入',
-  importFailed: '配置读取失败',
+  uploadHint: '图片 JPG / PNG / WebP / GIF / AVIF（≤50 MB）；视频 MP4 / WebM / MOV（≤200 MB，静音循环）。素材只保存在本机浏览器。',
+  panelHint: '入口：设置 → 动态壁纸、左侧导航栏，或插件详情页；可在「高级」里选择展示方式。',
+  libraryEmpty: '还没有本地壁纸，上传图片或视频开始',
+  clearLibrary: '清空素材库',
+  tabWallpaper: '壁纸',
+  tabEffects: '效果',
+  tabGlass: '通透',
+  tabAdvanced: '高级',
 };
 
 const en = {
   nav: 'Dynamic Wallpaper',
-  wallpaperStudio: 'Dynamic Wallpaper',
-  subtitle: 'Dynamic wallpaper · effects · transparency',
-  toggle: 'Enabled',
-  offHint: 'Off — the native look is restored.',
-  openPanel: 'Open the full Dynamic Wallpaper panel',
-  panelShort: 'Panel',
+  title: 'Dynamic Wallpaper Studio',
+  subtitle: 'Live wallpapers · contrast-safe glass · theme-aware',
+  enabled: 'Wallpaper on',
+  offHint: 'Off — native look restored. Settings remain editable.',
+  turnOn: 'Turn on',
+  openPanel: 'Open full console',
+  panel: 'Panel',
   closePanel: 'Back to conversation',
-  enableWallpaper: 'Turn wallpaper on',
-  panelHint: 'Find it under Settings → Installed plugins → Dynamic Wallpaper. Changes apply instantly and stay in this browser.',
-  saveFailedDetail: 'Save failed: changes last only for this session. Check browser storage permission or free space.',
-  uploadFailed: 'Could not read the wallpaper',
+  scenePresets: 'Scenes',
+  sceneRead: 'Read',
+  sceneImmersive: 'Immersive',
+  sceneGlass: 'Glass',
+  sceneCalm: 'Calm',
+  sceneCinema: 'Cinema',
+  secLive: 'Built-in live scenes',
+  liveAurora: 'Aurora',
+  liveSilk: 'Silk',
+  liveDune: 'Dune',
+  liveTide: 'Tide',
+  liveNebula: 'Nebula',
+  liveEmber: 'Ember',
+  liveMeta: 'Realtime shader scene · no media',
+  urlMeta: 'http(s) direct URL',
+  kindScene: 'Live scene',
+  kindImage: 'Image',
+  kindVideo: 'Video',
+  kindNone: 'None',
+  secLibrary: 'Wallpaper source',
+  uploadImage: 'Upload image',
+  uploadVideo: 'Upload video',
+  dropHint: 'Drop images or videos here, or use the buttons above for batch upload',
+  urlPlaceholder: 'Paste a direct http(s) image or video URL',
+  load: 'Add',
+  remove: 'Remove',
+  clear: 'Delete',
+  current: 'Current',
+  none: 'No wallpaper',
+  loading: 'Loading…',
+  missing: 'File missing',
+  slideshow: 'Slideshow',
+  slideshowInterval: 'Interval (min)',
+  slideshowShuffle: 'Shuffle',
+  parallax: 'Pointer parallax',
+  parallaxDesc: 'Wallpaper shifts gently with the pointer for depth.',
+  timeTint: 'Time-of-day grade',
+  timeTintDesc: 'Adds an ambient light grade for morning, day, dusk and night.',
+  secEffect: 'Picture effects',
+  secEffectSub: 'Visibility, blur, scrim and atmosphere',
+  grade: 'Colour grade',
+  gradeDesc: 'Applies to the wallpaper picture only, never to interface text.',
+  gradeNone: 'Original',
+  gradeCinema: 'Cinema',
+  gradeWarm: 'Warm',
+  gradeCool: 'Cool',
+  gradeMono: 'Mono',
+  transition: 'Switch transition',
+  transitionDesc: 'How a new wallpaper enters.',
+  transFade: 'Fade',
+  transZoom: 'Zoom dissolve',
+  transNone: 'None',
+  nextWallpaper: 'Next',
+  wallOpacity: 'Wallpaper visibility',
+  blur: 'Background blur',
+  autoScrim: 'Auto scrim from wallpaper brightness',
+  autoScrimDesc: 'Samples wallpaper luminance so text stays readable.',
+  grain: 'Film grain',
+  vignette: 'Vignette',
+  glow: 'Ambient glow',
+  secAlpha: 'Glass & transparency',
+  secAlphaSub: 'Only background tokens change — text and accents stay intact',
+  baseAlpha: 'Base canvas veil',
+  surfaceAlpha: 'Panel opacity',
+  inputAlpha: 'Input opacity',
+  menuAlpha: 'Menu opacity',
+  glassBlur: 'Frosted glass strength',
+  contrastNote: 'Text and accents stay opaque, keeping contrast readable.',
+  readable: 'Restore readable',
+  secAdvanced: 'Advanced',
+  entryLocation: 'Entry location',
+  entryLocationDesc: 'Choose where the wallpaper entry appears (at least one stays visible).',
+  entryBoth: 'Both',
+  entrySidebar: 'Sidebar only',
+  entrySettings: 'Settings only',
+  exportConfig: 'Export config',
+  importConfig: 'Import config',
+  configExported: 'Config exported',
+  configImported: 'Config imported',
+  importFailed: 'Could not read config',
+  resetAll: 'Reset everything',
+  saveFailedDetail: 'Save failed: changes last only for this session. Check browser storage permission or space.',
+  uploadFailed: 'Could not read wallpaper',
   fileTooLarge: 'File is too large',
   unsupportedType: 'Unsupported file type',
   emptyFile: 'The file is empty',
   storageFailed: 'Storage failed',
   invalidUrl: 'Enter a valid http(s) image or video URL',
   loadFailed: 'Could not load',
-  fileMissing: 'File is missing',
   imageLimit: 'Images up to 50 MB',
   videoLimit: 'Videos up to 200 MB',
-  shareMediaHint: 'The configuration lives in this browser only; it is not synced to other devices.',
-  secWallpaper: 'Wallpaper',
-  uploadImage: 'Upload image',
-  uploadVideo: 'Upload video',
-  urlPlaceholder: 'or paste a direct image / video URL',
-  load: 'Load',
-  clear: 'Remove',
-  current: 'Current',
-  none: 'None',
-  loading: 'Loading…',
-  uploadHint: 'Images: JPG / PNG / WebP / GIF. Video: MP4 / WebM (muted loop). Files stay in this browser — nothing is uploaded anywhere.',
-  resetAll: 'Reset everything',
-  secEffect: 'Background effects',
-  wallOpacity: 'Wallpaper visibility',
-  blur: 'Background blur',
-  uiBlur: 'Interface frost',
-  scrim: 'Readability scrim',
-  baseAlpha: 'Base canvas veil',
-  secAlpha: 'Transparency',
-  surfaceAlpha: 'Panel opacity',
-  inputAlpha: 'Input opacity',
-  menuAlpha: 'Menu opacity',
-  uploadHintShort: 'Formats & notes',
-  moreHint: 'More notes',
-  hint: 'Every row takes a typed number, and the progress bar can be clicked or dragged. The wallpaper sits behind the whole UI; base veil, panel, input and menu opacities are independent. Raise the scrim when the wallpaper is bright. Interface frost blurs only the layer behind panels, so the wallpaper itself stays sharp; 12-24px is a good start.',
-  fit: 'Fit',
-  fitCover: 'Cover',
-  fitContain: 'Fit',
-  fitTile: 'Tile',
-  scenePresets: 'Scenes',
-  sceneRead: 'Read',
-  sceneImmersive: 'Immersive',
-  sceneGlass: 'Glass',
-  sceneCalm: 'Calm',
-  exportConfig: 'Export config',
-  importConfig: 'Import config',
-  configExported: 'Config exported',
-  configImported: 'Config imported',
-  importFailed: 'Could not read config',
+  uploadHint: 'Images: JPG / PNG / WebP / GIF / AVIF (≤50 MB). Video: MP4 / WebM / MOV (≤200 MB, muted loop). Files stay on this device.',
+  panelHint: 'Find it under Settings → Dynamic Wallpaper, the sidebar footer, or the plugin detail page. Choose where entries show under Advanced.',
+  libraryEmpty: 'No local wallpapers yet — upload an image or video',
+  clearLibrary: 'Clear library',
+  tabWallpaper: 'Wallpaper',
+  tabEffects: 'Effects',
+  tabGlass: 'Glass',
+  tabAdvanced: 'Advanced',
 };
 
 
-/* ======================================================================
- * 默认值 / 场景预设
- * ==================================================================== */
+/* Tokens that may receive alpha. Text, accent, state and border tokens are excluded. */
+const ALPHA_TOKENS = {
+  '--dsw-alias-bg-base': 'base',
+  '--dsw-alias-bg-layer-1': 'surface',
+  '--dsw-alias-bg-layer-2': 'surface',
+  '--dsw-alias-bg-layer-3': 'surface',
+  '--dsw-alias-bg-overlay': 'surface',
+  '--dsw-alias-bg-module-platform': 'surface',
+  '--dsw-alias-fill-l1': 'surface',
+  '--dsw-alias-fill-l2': 'surface',
+  '--dsw-specific-sidebar-fill': 'surface',
+  '--dsw-specific-bubble': 'surface',
+  '--dsw-specific-menu': 'menu',
+  '--dsw-menu-surface-fill': 'menu',
+  '--dsw-specific-input-major': 'input',
+};
+const ALPHA_TOKEN_NAMES = Object.keys(ALPHA_TOKENS);
 
 const DEFAULT_SETTINGS = {
+  version: 5,
   enabled: true,
+  source: 'scene',
+  mediaId: '',
+  url: '',
+  urlMediaType: 'image',
+  sceneId: 'aurora',
   wallOpacity: 100,
   blurPx: 0,
-  uiBlurPx: 18,
   scrim: 18,
+  autoScrim: true,
+  grain: 0,
+  vignette: 0,
+  glow: 0,
+  transition: 'fade',
+  grade: 'none',
+  parallax: false,
+  timeTint: true,
+  glassBlur: 0,
   baseAlpha: 0,
-  surfaceAlpha: 78,
-  inputAlpha: 88,
-  menuAlpha: 92,
-  fit: 'cover',
-  media: { kind: 'none' },
+  surfaceAlpha: 50,
+  inputAlpha: 55,
+  menuAlpha: 60,
+  slideshow: { enabled: false, intervalMin: 5, shuffle: false },
+  library: [],
+  entryLocation: 'both',
 };
 
-/* 场景预设：只改视觉参数，保留当前壁纸与启用状态。 */
+/* Appearance presets: each writes a small, coherent set of picture parameters. */
 const SCENES = [
-  {
-    id: 'read',
-    label: 'sceneRead',
-    values: { wallOpacity: 88, blurPx: 8, uiBlurPx: 20, scrim: 34, baseAlpha: 6, surfaceAlpha: 82, inputAlpha: 90, menuAlpha: 94 },
-  },
-  {
-    id: 'immersive',
-    label: 'sceneImmersive',
-    values: { wallOpacity: 100, blurPx: 0, uiBlurPx: 10, scrim: 8, baseAlpha: 0, surfaceAlpha: 68, inputAlpha: 78, menuAlpha: 84 },
-  },
-  {
-    id: 'glass',
-    label: 'sceneGlass',
-    values: { wallOpacity: 96, blurPx: 4, uiBlurPx: 28, scrim: 16, baseAlpha: 0, surfaceAlpha: 74, inputAlpha: 84, menuAlpha: 88 },
-  },
-  {
-    id: 'calm',
-    label: 'sceneCalm',
-    values: { wallOpacity: 70, blurPx: 14, uiBlurPx: 12, scrim: 22, baseAlpha: 10, surfaceAlpha: 86, inputAlpha: 92, menuAlpha: 94 },
-  },
+  { id: 'read', label: 'sceneRead', values: { wallOpacity: 90, blurPx: 6, scrim: 30, surfaceAlpha: 62, glassBlur: 0 } },
+  { id: 'immersive', label: 'sceneImmersive', values: { wallOpacity: 100, blurPx: 0, scrim: 12, surfaceAlpha: 36, glassBlur: 0 } },
+  { id: 'glass', label: 'sceneGlass', values: { wallOpacity: 96, blurPx: 0, scrim: 16, surfaceAlpha: 42, glassBlur: 22 } },
+  { id: 'calm', label: 'sceneCalm', values: { wallOpacity: 75, blurPx: 10, scrim: 22, surfaceAlpha: 64, glassBlur: 0 } },
+  { id: 'cinema', label: 'sceneCinema', values: { wallOpacity: 100, blurPx: 0, scrim: 24, surfaceAlpha: 32, glassBlur: 0, grade: 'cinema' } },
 ];
 
+/* Built-in realtime scenes rendered on Canvas 2D — no media, no network. */
+const LIVE_SCENES = [
+  { id: 'aurora', label: 'liveAurora', swatch: 'linear-gradient(135deg,#061226 0%,#0e3b5c 40%,#2fd6b0 70%,#8a5cf6 100%)' },
+  { id: 'silk', label: 'liveSilk', swatch: 'linear-gradient(135deg,#1a0f2e 0%,#7a2a6a 45%,#ff8fb1 75%,#ffd3a1 100%)' },
+  { id: 'dune', label: 'liveDune', swatch: 'linear-gradient(135deg,#2a1636 0%,#c2557a 45%,#f7b27a 75%,#ffe3b0 100%)' },
+  { id: 'tide', label: 'liveTide', swatch: 'linear-gradient(135deg,#03101f 0%,#0a3a5c 45%,#2ad0ff 80%,#9ff3ff 100%)' },
+  { id: 'nebula', label: 'liveNebula', swatch: 'linear-gradient(135deg,#05060f 0%,#2a1a6a 45%,#b23a8a 75%,#5ac8ff 100%)' },
+  { id: 'ember', label: 'liveEmber', swatch: 'linear-gradient(135deg,#0d0605 0%,#4a1608 45%,#e0621a 78%,#ffd27a 100%)' },
+];
+
+/* Colour grades applied to wallpaper media only (never to the interface). */
+const GRADES = {
+  none: 'none',
+  cinema: 'contrast(1.1) saturate(.88)',
+  warm: 'sepia(.22) saturate(1.18) hue-rotate(-6deg)',
+  cool: 'saturate(1.06) hue-rotate(8deg) brightness(.97)',
+  mono: 'grayscale(1) contrast(1.06)',
+};
+const TRANSITIONS = ['fade', 'zoom', 'none'];
+
+/* Time-of-day light grade applied on top of the wallpaper. */
+const TINTS = {
+  morning: 'rgba(255,196,120,0.10)',
+  noon: 'rgba(255,255,255,0)',
+  dusk: 'rgba(255,120,110,0.12)',
+  night: 'rgba(40,70,170,0.20)',
+};
+
+const READABLE_VALUES = { baseAlpha: 4, surfaceAlpha: 68, inputAlpha: 72, menuAlpha: 78, scrim: 26, glassBlur: 0 };
 
 
-/* ======================================================================
- * 小工具
- * ==================================================================== */
-
-function clamp(n, min, max) {
-  return n < min ? min : n > max ? max : n;
+function clamp(v, min, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
 }
-
 function num(v, fallback) {
-  const n = typeof v === 'number' ? v : Number(v);
+  const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
 }
-
-function hexToRgb(hex) {
-  if (typeof hex !== 'string') return null;
-  let v = hex.trim().replace(/^#/, '');
-  if (v.length === 3) v = v[0] + v[0] + v[1] + v[1] + v[2] + v[2];
-  if (v.length === 8) v = v.slice(0, 6);
-  if (!/^[0-9a-fA-F]{6}$/.test(v)) return null;
-  return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+function parseColor(value) {
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(s);
+  if (hex) {
+    let d = hex[1];
+    if (d.length === 3 || d.length === 4) d = d.split('').map(c => c + c).join('');
+    const r = parseInt(d.slice(0, 2), 16);
+    const g = parseInt(d.slice(2, 4), 16);
+    const b = parseInt(d.slice(4, 6), 16);
+    const a = d.length === 8 ? parseInt(d.slice(6, 8), 16) / 255 : 1;
+    return { r, g, b, a };
+  }
+  const m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m) {
+    const parts = m[1].split(/[,\s/]+/).filter(Boolean);
+    if (parts.length < 3) return null;
+    const r = clamp(parseFloat(parts[0]), 0, 255);
+    const g = clamp(parseFloat(parts[1]), 0, 255);
+    const b = clamp(parseFloat(parts[2]), 0, 255);
+    let a = 1;
+    if (parts.length >= 4) {
+      const raw = parts[3];
+      a = raw.endsWith('%') ? clamp(parseFloat(raw) / 100, 0, 1) : clamp(parseFloat(raw), 0, 1);
+    }
+    return { r, g, b, a };
+  }
+  return null;
 }
-
-function rgba(hex, alpha) {
-  const rgb = hexToRgb(hex) || [255, 255, 255];
-  const a = clamp(num(alpha, 1), 0, 1);
-  return 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (Math.round(a * 1000) / 1000) + ')';
+function applyAlpha(color, alpha) {
+  const c = parseColor(color);
+  if (!c) return color;
+  const a = Math.round(c.a * clamp(alpha, 0, 1) * 1000) / 1000;
+  return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + a + ')';
 }
-
-function mixHex(a, b, t) {
-  const ca = hexToRgb(a) || [255, 255, 255];
-  const cb = hexToRgb(b) || [255, 255, 255];
-  const k = clamp(num(t, 0), 0, 1);
-  const out = [0, 1, 2].map(function (i) {
-    return Math.round(ca[i] * (1 - k) + cb[i] * k);
-  });
-  return (
-    '#' +
-    out
-      .map(function (v) {
-        return ('0' + v.toString(16)).slice(-2);
-      })
-      .join('')
-  );
+function opaqueColor(color) {
+  const c = parseColor(color);
+  if (!c) return color;
+  return 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
 }
-
-function escapeUrl(url) {
-  return String(url).replace(/"/g, '%22').replace(/\\/g, '%5C');
+function colorLuminance(color) {
+  const c = parseColor(color);
+  if (!c) return 0.5;
+  const f = function (v) { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
 }
-
-function isVideoUrl(url) {
-  return /\.(mp4|webm|mov|m4v)([?#]|$)/i.test(String(url));
-}
-
 function formatBytes(bytes) {
   const n = num(bytes, 0);
-  if (n <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let value = n;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return (value >= 10 || unit === 0 ? Math.round(value) : Math.round(value * 10) / 10) + ' ' + units[unit];
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
 }
-
 function fileKind(file) {
   if (!file) return null;
   const type = String(file.type || '').toLowerCase();
-  if (type.indexOf('image/') === 0) return 'image';
-  if (type.indexOf('video/') === 0) return 'video';
   const name = String(file.name || '').toLowerCase();
-  if (/\.(jpe?g|png|webp|gif|avif|bmp)$/.test(name)) return 'image';
-  if (/\.(mp4|webm|mov|m4v|ogv)$/.test(name)) return 'video';
+  const imgExt = /\.(jpe?g|png|webp|gif|avif)$/;
+  const vidExt = /\.(mp4|webm|mov|m4v|ogv)$/;
+  if (type.startsWith('image/') || imgExt.test(name)) return 'image';
+  if (type.startsWith('video/') || vidExt.test(name)) return 'video';
   return null;
 }
-
+function isVideoUrl(url) {
+  return /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(String(url || '')) || /video/i.test(String(url || ''));
+}
 function normalizeWallpaperUrl(raw) {
-  const text = String(raw || '').trim();
-  if (text === '') return { ok: false, reason: 'invalidUrl' };
-  let parsed;
-  try {
-    parsed = new URL(text, typeof window !== 'undefined' ? window.location.href : 'https://example.invalid/');
-  } catch (err) {
-    return { ok: false, reason: 'invalidUrl' };
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'invalidUrl' };
-  const url = parsed.href.slice(0, 2000);
-  return { ok: true, url: url, mediaType: isVideoUrl(url) ? 'video' : 'image' };
+  if (typeof raw !== 'string') return { ok: false, reason: 'invalidUrl' };
+  const v = raw.trim().slice(0, 2000);
+  let u;
+  try { u = new URL(v); } catch (err) { return { ok: false, reason: 'invalidUrl' }; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, reason: 'invalidUrl' };
+  return { ok: true, url: u.href, mediaType: isVideoUrl(u.href) ? 'video' : 'image' };
 }
-
+function escapeUrl(url) {
+  return String(url || '').replace(/["\\()]/g, '');
+}
+function makeId() {
+  return 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
 function sceneMatches(state, scene) {
-  if (!state || !scene) return false;
-  return Object.keys(scene.values).every(function (key) {
-    return num(state[key], NaN) === scene.values[key];
-  });
+  return Object.keys(scene.values).every(function (k) { return num(state[k], -1) === scene.values[k]; });
+}
+function hexA(hex, a) {
+  const c = parseColor(hex);
+  if (!c) return hex;
+  return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + a + ')';
+}
+/* Turn an average colour into a vivid ambient accent, returned as "r,g,b" for rgba(var(--dws-accent),a). */
+function vividAccent(r, g, b) {
+  let rr = clamp(r, 0, 255) / 255, gg = clamp(g, 0, 255) / 255, bb = clamp(b, 0, 255) / 255;
+  const max = Math.max(rr, gg, bb), min = Math.min(rr, gg, bb);
+  let hue = 0, sat = 0;
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d > 0) {
+    sat = d / (1 - Math.abs(2 * l - 1) || 1);
+    if (max === rr) hue = ((gg - bb) / d) % 6;
+    else if (max === gg) hue = (bb - rr) / d + 2;
+    else hue = (rr - gg) / d + 4;
+    hue *= 60;
+    if (hue < 0) hue += 360;
+  }
+  sat = Math.max(sat, 0.62);
+  const ll = clamp(l, 0.42, 0.62);
+  const c = (1 - Math.abs(2 * ll - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = ll - c / 2;
+  let o = [0, 0, 0];
+  if (hue < 60) o = [c, x, 0];
+  else if (hue < 120) o = [x, c, 0];
+  else if (hue < 180) o = [0, c, x];
+  else if (hue < 240) o = [0, x, c];
+  else if (hue < 300) o = [x, 0, c];
+  else o = [c, 0, x];
+  return Math.round((o[0] + m) * 255) + ',' + Math.round((o[1] + m) * 255) + ',' + Math.round((o[2] + m) * 255);
+}
+function timePhase(date) {
+  const h = (date || new Date()).getHours();
+  if (h >= 5 && h < 10) return 'morning';
+  if (h >= 10 && h < 17) return 'noon';
+  if (h >= 17 && h < 20) return 'dusk';
+  return 'night';
+}
+function prefersReducedMotion() {
+  return HAS_DOM && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 
-/* ======================================================================
- * 设置规范化 / 持久化
- * ==================================================================== */
-
-function normMedia(raw) {
-  if (!raw || typeof raw !== 'object') return { kind: 'none' };
-  const kind = raw.kind;
-  if (kind === 'upload') {
-    if (typeof raw.blobId !== 'string' || raw.blobId === '') return { kind: 'none' };
-    return {
-      kind: 'upload',
-      blobId: raw.blobId,
-      mediaType: raw.mediaType === 'video' ? 'video' : 'image',
-      name: typeof raw.name === 'string' ? raw.name.slice(0, 120) : '',
-      size: num(raw.size, 0),
-      mime: typeof raw.mime === 'string' ? raw.mime.slice(0, 120) : '',
-    };
-  }
-  if (kind === 'url') {
-    if (typeof raw.url !== 'string' || raw.url === '') return { kind: 'none' };
-    return {
-      kind: 'url',
-      url: raw.url.slice(0, 2000),
-      mediaType: raw.mediaType === 'video' || isVideoUrl(raw.url) ? 'video' : 'image',
-    };
-  }
-  return { kind: 'none' };
+function normLibraryItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = typeof raw.id === 'string' ? raw.id.slice(0, 80) : '';
+  if (!id) return null;
+  return {
+    id: id,
+    name: typeof raw.name === 'string' ? raw.name.slice(0, 120) : '',
+    mediaType: raw.mediaType === 'video' ? 'video' : 'image',
+    size: num(raw.size, 0),
+    mime: typeof raw.mime === 'string' ? raw.mime.slice(0, 120) : '',
+    addedAt: num(raw.addedAt, Date.now()),
+  };
 }
-
 function normSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const fit = ['cover', 'contain', 'tile'].indexOf(src.fit) >= 0 ? src.fit : 'cover';
-  return {
+  const library = Array.isArray(src.library) ? src.library.map(normLibraryItem).filter(Boolean) : [];
+  const ids = Object.create(null);
+  const cleanLibrary = [];
+  for (let i = 0; i < library.length; i++) {
+    if (!ids[library[i].id]) { ids[library[i].id] = true; cleanLibrary.push(library[i]); }
+  }
+  const slides = src.slideshow && typeof src.slideshow === 'object' ? src.slideshow : {};
+  const mediaId = typeof src.mediaId === 'string' && ids[src.mediaId] ? src.mediaId : '';
+  const url = typeof src.url === 'string' ? src.url.slice(0, 2000) : '';
+  let source = ['library', 'url', 'scene'].indexOf(src.source) >= 0 ? src.source : DEFAULT_SETTINGS.source;
+  if (source === 'library' && !mediaId) source = 'scene';
+  if (source === 'url' && !url) source = 'scene';
+  const sceneId = LIVE_SCENES.some(function (s) { return s.id === src.sceneId; }) ? src.sceneId : DEFAULT_SETTINGS.sceneId;
+  const out = {
+    version: 5,
     enabled: src.enabled === undefined ? DEFAULT_SETTINGS.enabled : src.enabled !== false,
+    source: source,
+    mediaId: mediaId,
+    url: url,
+    urlMediaType: src.urlMediaType === 'video' || isVideoUrl(url) ? 'video' : 'image',
+    sceneId: sceneId,
     wallOpacity: clamp(num(src.wallOpacity, DEFAULT_SETTINGS.wallOpacity), 0, 100),
     blurPx: clamp(num(src.blurPx, DEFAULT_SETTINGS.blurPx), 0, 40),
-    uiBlurPx: clamp(num(src.uiBlurPx, DEFAULT_SETTINGS.uiBlurPx), 0, 40),
     scrim: clamp(num(src.scrim, DEFAULT_SETTINGS.scrim), 0, 100),
+    autoScrim: src.autoScrim === undefined ? DEFAULT_SETTINGS.autoScrim : src.autoScrim !== false,
+    transition: TRANSITIONS.indexOf(src.transition) >= 0 ? src.transition : DEFAULT_SETTINGS.transition,
+    grade: Object.prototype.hasOwnProperty.call(GRADES, src.grade) ? src.grade : DEFAULT_SETTINGS.grade,
+    grain: clamp(num(src.grain, DEFAULT_SETTINGS.grain), 0, 100),
+    vignette: clamp(num(src.vignette, DEFAULT_SETTINGS.vignette), 0, 100),
+    glow: clamp(num(src.glow, DEFAULT_SETTINGS.glow), 0, 100),
+    parallax: src.parallax === true,
+    timeTint: src.timeTint === undefined ? DEFAULT_SETTINGS.timeTint : src.timeTint !== false,
+    glassBlur: clamp(num(src.glassBlur, DEFAULT_SETTINGS.glassBlur), 0, 40),
     baseAlpha: clamp(num(src.baseAlpha, DEFAULT_SETTINGS.baseAlpha), 0, 100),
     surfaceAlpha: clamp(num(src.surfaceAlpha, DEFAULT_SETTINGS.surfaceAlpha), 0, 100),
     inputAlpha: clamp(num(src.inputAlpha, DEFAULT_SETTINGS.inputAlpha), 0, 100),
     menuAlpha: clamp(num(src.menuAlpha, DEFAULT_SETTINGS.menuAlpha), 0, 100),
-    fit: fit,
-    media: normMedia(src.media),
+    slideshow: {
+      enabled: slides.enabled === true,
+      intervalMin: clamp(num(slides.intervalMin, 5), 1, 60),
+      shuffle: slides.shuffle === true,
+    },
+    entryLocation: ['both', 'sidebar', 'settings'].indexOf(src.entryLocation) >= 0 ? src.entryLocation : 'both',
+    library: cleanLibrary,
   };
+  return out;
 }
-
+function migrateV1(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const next = Object.assign({}, DEFAULT_SETTINGS, {
+    enabled: raw.enabled !== false,
+    wallOpacity: raw.wallOpacity,
+    blurPx: raw.blurPx,
+    scrim: raw.scrim,
+    baseAlpha: raw.baseAlpha,
+    surfaceAlpha: raw.surfaceAlpha,
+    inputAlpha: raw.inputAlpha,
+    menuAlpha: raw.menuAlpha,
+  });
+  const media = raw.media;
+  if (media && media.kind === 'upload' && media.blobId) {
+    next.library = [normLibraryItem({ id: media.blobId, name: media.name, mediaType: media.mediaType, size: media.size, mime: media.mime, addedAt: Date.now() })];
+    next.mediaId = media.blobId;
+    next.source = 'library';
+  } else if (media && media.kind === 'url' && media.url) {
+    next.source = 'url';
+    next.url = media.url;
+    next.urlMediaType = media.mediaType === 'video' || isVideoUrl(media.url) ? 'video' : 'image';
+  }
+  return normSettings(next);
+}
+function softenLegacy(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  if (num(raw.version, 5) >= 3) return raw;
+  const out = Object.assign({}, raw, { version: 5 });
+  out.surfaceAlpha = Math.round(clamp(num(raw.surfaceAlpha, 78), 0, 100) * 0.55);
+  out.inputAlpha = Math.round(clamp(num(raw.inputAlpha, 88), 0, 100) * 0.5);
+  out.menuAlpha = Math.round(clamp(num(raw.menuAlpha, 92), 0, 100) * 0.55);
+  return out;
+}
 function loadSettings() {
   if (!HAS_DOM) return normSettings(DEFAULT_SETTINGS);
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return normSettings(DEFAULT_SETTINGS);
-    return normSettings(JSON.parse(raw));
+    if (raw) return normSettings(softenLegacy(JSON.parse(raw)));
+    const legacy = window.localStorage.getItem(LEGACY_KEY);
+    if (legacy) return normSettings(softenLegacy(migrateV1(JSON.parse(legacy))));
   } catch (err) {
-    return normSettings(DEFAULT_SETTINGS);
+    /* ignore malformed storage */
   }
+  return normSettings(DEFAULT_SETTINGS);
 }
-
 function saveSettings(settings) {
   if (!HAS_DOM) return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
     return true;
   } catch (err) {
-    /* 隐私模式 / 配额满：内存态仍然生效，但要把失败告诉界面 */
     return false;
   }
 }
-
-
-/* ======================================================================
- * IndexedDB：壁纸 Blob 的原图存储（不占 localStorage 配额）
- * ==================================================================== */
-
-function openDb() {
-  return new Promise(function (resolve, reject) {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
-      return;
+function createStore(initial) {
+  let snap = Object.freeze(initial);
+  const listeners = new Set();
+  return {
+    get: function () { return snap; },
+    set: function (next) {
+      snap = Object.freeze(next);
+      listeners.forEach(function (fn) { try { fn(); } catch (err) {} });
+    },
+    subscribe: function (fn) { listeners.add(fn); return function () { listeners.delete(fn); }; },
+  };
+}
+function createController(store, opts) {
+  const options = opts || {};
+  const saveStore = createStore({ ok: true, at: 0 });
+  let uploadSeq = 0;
+  const markSave = function (ok) { saveStore.set({ ok: ok === true, at: Date.now() }); };
+  const commit = function (next) {
+    const normalized = normSettings(next);
+    store.set(normalized);
+    markSave(saveSettings(normalized));
+    try { applyPatch(normalized); } catch (err) {
+      if (options.warn) options.warn('[dsh-wallpaper-studio] apply failed', err);
     }
+    return normalized;
+  };
+  const putOne = function (file) {
+    const mediaType = fileKind(file);
+    if (!mediaType) return Promise.resolve({ ok: false, reason: 'unsupportedType' });
+    const size = num(file.size, 0);
+    if (size <= 0) return Promise.resolve({ ok: false, reason: 'emptyFile' });
+    if (size > (mediaType === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) return Promise.resolve({ ok: false, reason: 'fileTooLarge' });
+    const item = normLibraryItem({ id: makeId(), name: file.name || '', mediaType: mediaType, size: size, mime: String(file.type || ''), addedAt: Date.now() });
+    return idbPut(item.id, file).then(function () {
+      const cur = store.get();
+      commit(Object.assign({}, cur, { library: [item].concat(cur.library), mediaId: item.id, source: 'library', enabled: true }));
+      return { ok: true, id: item.id };
+    }).catch(function (err) {
+      if (options.warn) options.warn('[dsh-wallpaper-studio] storing wallpaper failed', err);
+      return { ok: false, reason: 'storageFailed' };
+    });
+  };
+  return {
+    getSnapshot: store.get,
+    subscribe: store.subscribe,
+    saveState: { getSnapshot: saveStore.get, subscribe: saveStore.subscribe },
+    save: function () { const ok = saveSettings(store.get()); markSave(ok); return ok; },
+    patch: function (patch) { return commit(Object.assign({}, store.get(), patch)); },
+    addUrl: function (raw) {
+      const parsed = normalizeWallpaperUrl(raw);
+      if (!parsed.ok) return parsed;
+      this.patch({ source: 'url', url: parsed.url, urlMediaType: parsed.mediaType, enabled: true });
+      return { ok: true };
+    },
+    selectScene: function (id) {
+      if (!LIVE_SCENES.some(function (s) { return s.id === id; })) return store.get();
+      return commit(Object.assign({}, store.get(), { source: 'scene', sceneId: id, enabled: true }));
+    },
+    upload: function (file) {
+      if (!file) return Promise.resolve({ ok: false, reason: 'emptyFile' });
+      const token = ++uploadSeq;
+      return putOne(file).then(function (res) {
+        if (token !== uploadSeq && res && res.ok) { idbDelete(res.id); return { ok: false, reason: 'superseded' }; }
+        return res;
+      });
+    },
+    uploadMany: function (files) {
+      const list = Array.prototype.slice.call(files || [], 0, MAX_UPLOAD_FILES);
+      if (!list.length) return Promise.resolve({ ok: false, reason: 'emptyFile' });
+      const results = [];
+      const token = ++uploadSeq;
+      const step = function (i) {
+        if (i >= list.length || token !== uploadSeq) return Promise.resolve();
+        return putOne(list[i]).then(function (res) {
+          results.push(res);
+          return step(i + 1);
+        });
+      };
+      return step(0).then(function () {
+        const bad = results.filter(function (r) { return r && r.ok === false; });
+        return bad.length ? { ok: false, reason: bad[0].reason, failed: bad.length, total: list.length } : { ok: true, total: list.length };
+      });
+    },
+    selectMedia: function (id) {
+      const cur = store.get();
+      if (!cur.library.some(function (x) { return x.id === id; })) return cur;
+      return commit(Object.assign({}, cur, { mediaId: id, source: 'library', enabled: true }));
+    },
+    removeMedia: function (id) {
+      const cur = store.get();
+      const rest = cur.library.filter(function (x) { return x.id !== id; });
+      revokeOne(id);
+      idbDelete(id);
+      /* Deleting the active wallpaper falls back to the built-in live scene. */
+  const nextMediaId = cur.mediaId === id ? '' : cur.mediaId;
+      const nextSource = cur.source === 'library' && !nextMediaId ? 'scene' : cur.source;
+      return commit(Object.assign({}, cur, { library: rest, mediaId: nextMediaId, source: nextSource }));
+    },
+    clearLibrary: function () {
+      const cur = store.get();
+      cur.library.forEach(function (x) { revokeOne(x.id); idbDelete(x.id); });
+      return commit(Object.assign({}, cur, { library: [], mediaId: '', source: cur.source === 'library' ? 'scene' : cur.source }));
+    },
+    reset: function () {
+      const cur = store.get();
+      return commit(Object.assign({}, DEFAULT_SETTINGS, {
+        library: cur.library,
+        mediaId: cur.mediaId,
+        source: cur.source,
+        url: cur.url,
+        urlMediaType: cur.urlMediaType,
+        sceneId: cur.sceneId,
+      }));
+    },
+    readable: function () { return commit(Object.assign({}, store.get(), READABLE_VALUES)); },
+    nextWallpaper: function () {
+      const cur = store.get();
+      if (cur.library.length < 2) return cur;
+      const idx = cur.library.findIndex(function (x) { return x.id === cur.mediaId; });
+      let nextIdx = (idx + 1) % cur.library.length;
+      if (cur.slideshow.shuffle) {
+        const r = Math.floor(Math.random() * (cur.library.length - 1));
+        nextIdx = r >= idx ? r + 1 : r;
+      }
+      return commit(Object.assign({}, cur, { mediaId: cur.library[nextIdx].id, source: 'library', enabled: true }));
+    },
+  };
+}
+
+
+let dbPromise = null;
+function openDb() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise(function (resolve, reject) {
+    if (!HAS_DOM || typeof indexedDB === 'undefined') { reject(new Error('no indexedDB')); return; }
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = function () {
       const db = req.result;
       if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
     };
-    req.onsuccess = function () {
-      resolve(req.result);
-    };
-    req.onerror = function () {
-      reject(req.error || new Error('IndexedDB open failed'));
-    };
-  });
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error || new Error('idb open failed')); };
+  }).catch(function (err) { dbPromise = null; throw err; });
+  return dbPromise;
 }
-
-function idbPut(key, blob) {
-  return openDb().then(function (db) {
-    return new Promise(function (resolve, reject) {
-      const tx = db.transaction(DB_STORE, 'readwrite');
-      tx.objectStore(DB_STORE).put(blob, key);
-      tx.oncomplete = function () {
-        db.close();
-        resolve(true);
-      };
-      tx.onerror = function () {
-        db.close();
-        reject(tx.error);
-      };
-    });
-  });
-}
-
 function idbGet(key) {
   return openDb().then(function (db) {
     return new Promise(function (resolve, reject) {
       const tx = db.transaction(DB_STORE, 'readonly');
       const req = tx.objectStore(DB_STORE).get(key);
-      req.onsuccess = function () {
-        db.close();
-        resolve(req.result || null);
-      };
-      req.onerror = function () {
-        db.close();
-        reject(req.error);
-      };
+      req.onsuccess = function () { resolve(req.result || null); };
+      req.onerror = function () { reject(req.error); };
     });
   });
 }
-
-function idbDelete(key) {
-  return openDb()
-    .then(function (db) {
-      return new Promise(function (resolve) {
-        const tx = db.transaction(DB_STORE, 'readwrite');
-        tx.objectStore(DB_STORE).delete(key);
-        tx.oncomplete = function () {
-          db.close();
-          resolve(true);
-        };
-        tx.onerror = function () {
-          db.close();
-          resolve(false);
-        };
-      });
-    })
-    .catch(function () {
-      return false;
+function idbPut(key, value) {
+  return openDb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).put(value, key);
+      tx.oncomplete = function () { resolve(true); };
+      tx.onerror = function () { reject(tx.error); };
     });
+  });
+}
+function idbDelete(key) {
+  if (!key) return Promise.resolve();
+  return openDb().then(function (db) {
+    return new Promise(function (resolve) {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).delete(key);
+      tx.oncomplete = function () { resolve(); };
+      tx.onerror = function () { resolve(); };
+    });
+  }).catch(function () {});
 }
 
 
-/* ======================================================================
- * 静态样式表（插件自己的命名空间 dws-*，不写裸选择器覆盖宿主）
- * ==================================================================== */
+/* Namespaced stylesheet: wallpaper layer + studio design system. */
+const SHEET = `/* Namespaced stylesheet: wallpaper layer + studio design system. */
+#dws-bg{position:fixed;inset:-48px;z-index:0;pointer-events:none;overflow:hidden;background-color:var(--dws-base-color,transparent);}
+#dws-bg .dws-stage{position:absolute;inset:0;opacity:var(--dws-wall-opacity,1);transform:translate3d(var(--dws-px,0px),var(--dws-py,0px),0);transition:transform .5s var(--dws-ease,cubic-bezier(.22,.61,.36,1)),opacity .35s ease;will-change:transform;}
+#dws-bg .dws-media{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;background-size:cover;filter:blur(var(--dws-blur,0px)) var(--dws-grade,none);opacity:0;transition:opacity .8s cubic-bezier(.22,.61,.36,1);}
+#dws-bg .dws-media.is-in{opacity:1;}
+#dws-bg[data-transition="zoom"] .dws-media{transform:scale(1.06);transition:opacity .8s cubic-bezier(.22,.61,.36,1),transform 1.1s cubic-bezier(.22,.61,.36,1);}
+#dws-bg[data-transition="zoom"] .dws-media.is-in{transform:scale(1);}
+#dws-bg[data-transition="none"] .dws-media{transition:none;}
+#dws-bg .dws-live,#dws-bg video.dws-video{display:none;}
+#dws-bg[data-kind="scene"] canvas.dws-live{display:block;position:absolute;inset:0;width:100%;height:100%;filter:blur(var(--dws-blur,0px)) var(--dws-grade,none);}
+#dws-bg[data-kind="video"] video.dws-video{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(var(--dws-blur,0px)) var(--dws-grade,none);}
+#dws-bg .dws-tint{position:absolute;inset:0;background:var(--dws-tint,transparent);mix-blend-mode:soft-light;}
+#dws-bg .dws-glow{position:absolute;inset:0;opacity:var(--dws-glow,0);mix-blend-mode:screen;background:radial-gradient(58% 52% at 16% 12%,rgba(var(--dws-accent,120,150,255),.55),transparent 72%),radial-gradient(46% 46% at 86% 82%,rgba(var(--dws-accent,120,150,255),.38),transparent 70%);transition:opacity .4s ease;}
+#dws-bg .dws-scrim{position:absolute;inset:0;background:rgba(255,255,255,var(--dws-scrim,0));}
+body[data-ds-dark-theme] #dws-bg .dws-scrim{background:rgba(6,8,14,var(--dws-scrim,0));}
+#dws-bg .dws-vignette{position:absolute;inset:0;opacity:var(--dws-vignette,0);background:radial-gradient(ellipse at center,transparent 42%,rgba(0,0,0,.62) 100%);}
+#dws-bg .dws-grain{position:absolute;inset:0;opacity:var(--dws-grain,0);mix-blend-mode:overlay;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.6'/></svg>");background-size:140px 140px;}
 
-const SHEET = `
-#${LAYER_ID}{position:fixed;inset:-48px;z-index:0;pointer-events:none;overflow:hidden;background-color:var(--dws-base-color,#111318);}
-#${LAYER_ID}::before{content:"";position:absolute;inset:0;background-image:var(--dws-bg-image,none);background-position:center;background-repeat:var(--dws-repeat,no-repeat);background-size:var(--dws-fit,cover);opacity:var(--dws-wall-opacity,1);filter:blur(var(--dws-blur,0px));transition:opacity .22s ease,filter .22s ease,background-size .22s ease;}
-#${LAYER_ID}>video{display:none;}
-#${LAYER_ID}[data-video]>video{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:var(--dws-wall-opacity,1);filter:blur(var(--dws-blur,0px));transition:opacity .22s ease,filter .22s ease;}
-#${LAYER_ID}[data-video]::before{display:none;}
-#${LAYER_ID}::after{content:"";position:absolute;inset:0;pointer-events:none;background:rgba(255,255,255,var(--dws-scrim,0));}
-body[data-ds-dark-theme] #${LAYER_ID}::after,body[data-theme="dark"] #${LAYER_ID}::after,html[data-theme="dark"] #${LAYER_ID}::after{background:rgba(6,8,14,var(--dws-scrim,0));}
-
-/* 壁纸生效时把宿主的整页底挖空，让壁纸透出来。
- *
- * 层级不用负 z-index：z-index:-1 的固定层在某些宿主 / 皮肤下会被背景填充压到
- * 看不见（DOM 里有、一个像素都不显示）。改用「壁纸和 #root 都进定位层，靠 DOM
- * 顺序决定前后」： #dws-bg 是 body 的第一个子节点，#root 在它后面，两者
- * z-index 都是 0，于是 #root 天然画在壁纸之上；而挂到 body 的浮层（菜单、弹窗
- * portal）也在 #root 之后，仍然在最上面。绝不使用 z-index:1，那会把 portal
- * 压到应用底下。
- * 壁纸层 pointer-events:none，抬高不会挡住任何交互。 */
+/* Background cutout: only geometry, never token !important. */
 html[data-dws-active]{background:transparent!important;}
 html[data-dws-active] body{background-color:transparent!important;}
 html[data-dws-active] #root{position:relative;z-index:0;background-color:transparent!important;}
+html[data-dws-active] [class*="_frame"],html[data-dws-active] [class*="_centerCol"]{background:transparent!important;}
 html[data-dws-active][data-windows-titlebar] [class*="_frame"]{background:transparent!important;}
 html[data-dws-active][data-windows-titlebar] [class*="_frame"]::before{background:transparent!important;}
-/* 界面磨砂：只模糊「面板背后」那一层壁纸，壁纸本身保持清晰。宿主（DockKit
-   / dsh-client-ui-layout）把面板画在 [class*="_tabHost_"] / [class*="_sidebarCol"] /
-   [class*="_rightbarCol"] / [class*="_bottomRow"] 上，类名形态是 _tabHost_<hash>_<line>，
-   取语义片段即可命中，不依赖 hash，宿主升级后依然有效。 */
-html[data-dws-active] :is([class*="_tabHost_"],[class*="_sidebarCol"],[class*="_rightbarCol"],[class*="_bottomRow"],[class*="_float_"]){-webkit-backdrop-filter:blur(var(--dws-ui-blur,0px));backdrop-filter:blur(var(--dws-ui-blur,0px));}
-/* 输入区并入同一档磨砂。之前漏了它，输入框和面板的模糊量因此对不上：
-   面板有 backdrop-filter、输入卡没有，视觉上就像「输入框更清楚」。
-   宿主里输入区带 _composer* / _inputScroll* 类名，另外再认 [data-composer-card]
-   这个语义标法，宿主换类名也不会漏。 */
-html[data-dws-active] :is([class*="_composer"],[class*="_input"],[data-composer-card],[data-input-scroll]){-webkit-backdrop-filter:blur(var(--dws-ui-blur,0px));backdrop-filter:blur(var(--dws-ui-blur,0px));}
-/* backdrop-filter 会让元素变成 position:fixed 后代的包含块，而浮窗面板（_float_）正是
-   fixed 定位：只要某列/某面板里存在浮窗（_floatingCell_），就摘掉它的磨砂，
-   免得浮窗被推到偏移位置。 */
-html[data-dws-active] :is([class*="_tabHost_"],[class*="_sidebarCol"],[class*="_rightbarCol"],[class*="_bottomRow"]):has([class*="_floatingCell_"]){-webkit-backdrop-filter:none;backdrop-filter:none;}
+/* Optional interface frost: only active when glassBlur > 0. */
+html[data-dws-glass] [class*="_frame"]{-webkit-backdrop-filter:blur(var(--dws-glass-blur,0px)) saturate(1.18);backdrop-filter:blur(var(--dws-glass-blur,0px)) saturate(1.18);}
+html[data-dws-glass] .dws-card{-webkit-backdrop-filter:blur(calc(var(--dws-glass-blur,0px) * .6)) saturate(1.1);backdrop-filter:blur(calc(var(--dws-glass-blur,0px) * .6)) saturate(1.1);}
 
-/* Apple Design 版设置卡片：内容层用分组列表，功能层用胶囊控件；
- * 颜色只标交互，不装饰静态内容；深浅色完全走宿主的语义令牌。 */
-.dws-card,.dws-page{
-  --dws-accent:#007aff;
-  --dws-accent-2:#007aff;
-  --dws-green:#34c759;
-  --dws-red:#ff3b30;
-  --dws-ease:cubic-bezier(.28,.11,.32,1);
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",Inter,"Helvetica Neue",Arial,sans-serif;
+/* Design system — text always uses label tokens. */
+.dws-root,.dws-page{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",Inter,"Helvetica Neue",Arial,"Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased;
+  color:var(--dsw-alias-label-primary);
+  --dws-ease:cubic-bezier(.22,.61,.36,1);
+  --dws-radius:20px;
 }
-.dws-card{margin:0 0 16px;padding:0;border-radius:18px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.12));background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:0 1px 2px rgba(0,0,0,.04);overflow:hidden;container-type:inline-size;container-name:dws-card;}
-.dws-head{display:flex;align-items:center;gap:12px;padding:16px 18px;cursor:pointer;user-select:none;}
-.dws-head__mark{display:grid;place-items:center;width:44px;height:44px;flex:0 0 auto;border-radius:13px;color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-bg-layer-3,#f2f2f7);border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));}
-.dws-head__tt{display:flex;flex-direction:column;gap:3px;min-width:0;}
-.dws-head__title{font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.01em;color:var(--dsw-alias-label-primary,inherit);}
-.dws-head__sub{font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-head__right{margin-left:auto;display:flex;align-items:center;gap:10px;}
-.dws-switch{position:relative;width:51px;height:31px;flex:0 0 auto;border-radius:999px;border:0;background:var(--dsw-alias-bg-layer-3,#e9e9eb);cursor:pointer;transition:background .2s var(--dws-ease);}
-.dws-switch.is-on{background:var(--dws-green);}
-.dws-switch__knob{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:transform .2s var(--dws-ease);box-shadow:0 3px 8px rgba(0,0,0,.15),0 1px 1px rgba(0,0,0,.08);}
-.dws-switch.is-on .dws-switch__knob{transform:translateX(20px);}
-.dws-switch:focus-visible,.dws-btn:focus-visible,.dws-input:focus-visible,.dws-openbtn:focus-visible{outline:3px solid rgba(0,122,255,.28);outline-offset:2px;}
-.dws-body{padding:0 16px 16px;display:flex;flex-direction:column;gap:14px;}
-.dws-off{padding:0 18px 18px;font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-offBanner{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;background:var(--dsw-alias-bg-layer-3,#f2f2f7);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:12px;line-height:17px;}
-.dws-offBanner>span{flex:1;min-width:0;}
-.dws-sec{display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-1,#fff);}
-.dws-sec__title{display:flex;align-items:center;gap:8px;font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.005em;color:var(--dsw-alias-label-primary,inherit);}
+.dws-page{width:100%;height:100%;max-height:100%;box-sizing:border-box;padding:22px 26px 64px;max-width:1040px;margin:0 auto;align-self:stretch;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l2)) transparent;}
+.dws-page::-webkit-scrollbar{width:10px;height:10px;}
+.dws-page::-webkit-scrollbar-track{background:transparent;}
+.dws-page::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l2));border-radius:999px;border:3px solid transparent;background-clip:padding-box;}
+.dws-settingsPage{padding:4px 2px 28px;width:100%;box-sizing:border-box;}
+.dws-stack{display:flex;flex-direction:column;gap:16px;width:100%;}
 
-/* 设置行：标签、数值胶囊、轨道、边界值。行间用内缩发丝线，不用卡片堆叠。 */
-.dws-prog{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 0;}
-.dws-prog+.dws-prog{border-top:.5px solid var(--dsw-alias-border-l2,rgba(60,60,67,.22));}
-.dws-prog__top{display:flex;align-items:center;gap:12px;min-width:0;}
-.dws-prog__label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary,inherit);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dws-prog__box{margin-left:auto;display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.16));background:var(--dsw-alias-bg-layer-3,#f2f2f7);transition:border-color .18s var(--dws-ease),box-shadow .18s var(--dws-ease);}
-.dws-prog__box:focus-within{border-color:var(--dws-accent);box-shadow:0 0 0 3px rgba(0,122,255,.18);}
-.dws-prog__input{width:46px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary,inherit);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;outline:none;-webkit-appearance:none;appearance:textfield;}
+.dws-card{border-radius:var(--dws-radius);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);overflow:hidden;container-type:inline-size;container-name:dws-card;box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px -18px rgba(0,0,0,.25);}
+.dws-cardHead{display:flex;align-items:center;gap:12px;padding:16px 20px 10px;}
+.dws-cardMark{display:grid;place-items:center;width:40px;height:40px;flex:0 0 auto;border-radius:13px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);}
+.dws-cardTitles{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.dws-cardTitle{font-size:15px;line-height:21px;font-weight:600;letter-spacing:-.01em;color:var(--dsw-alias-label-primary);}
+.dws-cardSub{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-cardHead__right{margin-left:auto;display:flex;align-items:center;gap:10px;}
+.dws-cardBody{padding:4px 20px 20px;display:flex;flex-direction:column;gap:14px;}
+
+/* Hero */
+.dws-hero{display:grid;grid-template-columns:minmax(200px,1.05fr) minmax(220px,1fr);gap:20px;align-items:center;}
+@container dws-card (max-width:620px){.dws-hero{grid-template-columns:1fr;}}
+.dws-hero__preview{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);display:grid;place-items:center;box-shadow:0 10px 30px -18px rgba(0,0,0,.45);}
+.dws-hero__media,.dws-hero__live{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.dws-hero__empty{font-size:12px;color:var(--dsw-alias-label-secondary);}
+.dws-hero__badge{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);max-width:72%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-hero__kind{position:absolute;right:10px;top:10px;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);}
+.dws-hero__side{display:flex;flex-direction:column;gap:12px;min-width:0;}
+.dws-hero__name{font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-hero__meta{font-size:12px;color:var(--dsw-alias-label-secondary);}
+
+/* Switch */
+.dws-switch{position:relative;width:51px;height:31px;flex:0 0 auto;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);cursor:pointer;transition:background .2s var(--dws-ease);padding:0;}
+.dws-switch.is-on{background:var(--dsw-alias-brand-primary);border-color:transparent;}
+.dws-switch__knob{position:absolute;top:2px;left:2px;width:25px;height:25px;border-radius:50%;background:var(--dws-solid-dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-1));box-shadow:0 2px 6px rgba(0,0,0,.18);transition:transform .2s var(--dws-ease),background .2s ease;}
+.dws-switch.is-on .dws-switch__knob{transform:translateX(20px);background:var(--dsw-alias-label-primary-foreground);}
+
+/* Buttons */
+.dws-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;transition:opacity .16s var(--dws-ease),transform .16s var(--dws-ease),background .16s ease;}
+.dws-btn:hover{opacity:.86;}
+.dws-btn:active{transform:scale(.97);}
+.dws-btn[disabled]{opacity:.42;cursor:default;transform:none;}
+.dws-btn--primary{background:var(--dsw-alias-brand-primary);border-color:transparent;color:var(--dsw-alias-label-primary-foreground);}
+.dws-btn--ghost{background:transparent;border-color:transparent;color:var(--dsw-alias-brand-primary);}
+.dws-btn--danger{color:var(--dsw-alias-state-error-primary);}
+.dws-btn--sm{min-height:28px;padding:0 11px;font-size:12px;}
+.dws-input{flex:1;min-width:0;min-height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;}
+.dws-input::placeholder{color:var(--dsw-alias-label-secondary);}
+.dws-input:focus{border-color:var(--dsw-alias-brand-primary);}
+.dws-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.dws-row__label{font-size:13px;color:var(--dsw-alias-label-primary);}
+.dws-note{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);}
+.dws-note--warn{color:var(--dsw-alias-state-error-primary);}
+.dws-banner{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);}
+.dws-banner>span{flex:1;}
+.dws-field{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.dws-field__text{display:flex;flex-direction:column;gap:2px;min-width:160px;flex:1;}
+.dws-field__label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);}
+
+/* ProgressField */
+.dws-prog{display:flex;flex-direction:column;gap:7px;min-width:0;padding:9px 0;}
+.dws-prog+.dws-prog{border-top:.5px solid var(--dsw-alias-border-l1);}
+.dws-prog__top{display:flex;align-items:center;gap:10px;min-width:0;}
+.dws-prog__label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-prog__box{margin-left:auto;display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;height:30px;padding:0 9px;border-radius:9px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);}
+.dws-prog__box:focus-within{border-color:var(--dsw-alias-brand-primary);}
+.dws-prog__input{width:42px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;outline:none;-webkit-appearance:none;appearance:textfield;font-family:inherit;}
 .dws-prog__input::-webkit-outer-spin-button,.dws-prog__input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
-.dws-prog__unit{font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-prog__track{position:relative;height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-3,#e5e5ea);cursor:pointer;touch-action:none;overflow:visible;}
-.dws-prog__fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--dws-accent);transition:width .1s linear;}
-.dws-prog__thumb{position:absolute;top:50%;width:20px;height:20px;margin-left:-10px;transform:translateY(-50%);border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none;transition:left .1s linear;}
-.dws-prog__track:focus-visible{outline:3px solid rgba(0,122,255,.28);outline-offset:4px;}
-.dws-prog__foot{display:flex;align-items:center;gap:6px;font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.3));}
+.dws-prog__unit{font-size:11px;color:var(--dsw-alias-label-secondary);}
+.dws-prog__track{position:relative;height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);cursor:pointer;touch-action:none;}
+.dws-prog__fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--dsw-alias-brand-primary);transition:width .08s linear;}
+.dws-prog__thumb{position:absolute;top:50%;width:16px;height:16px;margin-left:-8px;transform:translateY(-50%);border-radius:50%;background:var(--dsw-alias-bg-layer-1);border:2px solid var(--dsw-alias-brand-primary);box-shadow:0 1px 4px rgba(0,0,0,.16);pointer-events:none;transition:left .08s linear;}
+.dws-prog__foot{display:flex;align-items:center;gap:6px;font-size:10px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);}
 .dws-prog__foot>span:last-child{margin-left:auto;}
+.dws-prog__reset{border:0;background:transparent;padding:0 4px;font:inherit;color:var(--dsw-alias-label-secondary);cursor:pointer;border-radius:4px;}
+.dws-prog__reset:hover{color:var(--dsw-alias-label-primary);}
 .dws-progGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 24px;}
 
-.dws-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.14));background:var(--dsw-alias-bg-layer-3,#f2f2f7);color:var(--dsw-alias-label-primary,inherit);font-size:13px;font-weight:500;cursor:pointer;transition:opacity .18s var(--dws-ease),transform .18s var(--dws-ease),background .18s var(--dws-ease);}
-.dws-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(60,60,67,.09));}
-.dws-btn:active{opacity:.8;transform:scale(.97);}
-.dws-btn--ghost{background:transparent;border-color:transparent;color:var(--dws-accent);}
-.dws-btn--primary{background:var(--dws-accent);color:#fff;border-color:transparent;}
-.dws-btn--danger{color:var(--dws-red);}
-.dws-btn[disabled]{opacity:.42;cursor:default;transform:none;}
-.dws-input{flex:1;min-height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.16));background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);font-size:13px;outline:none;min-width:0;}
-.dws-input:focus{border-color:var(--dws-accent);box-shadow:0 0 0 3px rgba(0,122,255,.18);}
-.dws-note{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-note--warn{color:var(--dws-red);}
-.dws-segment{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--dsw-alias-bg-layer-3,#e5e5ea);}
-.dws-segment__item{min-height:28px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:12px;font-weight:500;cursor:pointer;transition:background .18s var(--dws-ease),color .18s var(--dws-ease),box-shadow .18s var(--dws-ease);}
-.dws-segment__item.is-active{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 1px 3px rgba(0,0,0,.1);}
-.dws-segment__item:focus-visible{outline:3px solid rgba(0,122,255,.28);outline-offset:1px;}
-.dws-fitRow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
-.dws-fitRow>.dws-segment{margin-left:auto;}
-.dws-scene{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.dws-scene__item{min-height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.14));background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:12px;font-weight:500;cursor:pointer;}
-.dws-scene__item.is-active{border-color:var(--dws-accent);color:var(--dws-accent);box-shadow:0 0 0 2px rgba(0,122,255,.12);}
-.dws-configRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.dws-configRow>.dws-note{margin-left:auto;}
-.dws-settingsPage{display:flex;flex-direction:column;gap:18px;padding:4px 0 32px;}
-.dws-settingsPage .dws-card--bare{margin:0;}
-.dws-files{display:flex;flex-wrap:wrap;gap:8px;}
+/* Segmented, tabs, chips */
+.dws-segment{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l1);}
+.dws-segment__item{min-height:28px;padding:0 13px;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;cursor:pointer;font-family:inherit;}
+.dws-segment__item.is-active{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 1px 3px rgba(0,0,0,.08);}
+.dws-tabs{display:inline-flex;align-items:center;gap:4px;padding:4px;border-radius:14px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);max-width:100%;overflow-x:auto;scrollbar-width:none;}
+.dws-tabs::-webkit-scrollbar{display:none;}
+.dws-tab{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .16s var(--dws-ease),color .16s var(--dws-ease);}
+.dws-tab:hover{color:var(--dsw-alias-label-primary);}
+.dws-tab.is-active{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 1px 2px rgba(0,0,0,.06),0 0 0 .5px var(--dsw-alias-border-l2);}
+.dws-tabsWrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.dws-scenes{display:flex;gap:8px;flex-wrap:wrap;}
+.dws-scene{padding:6px 13px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;cursor:pointer;font-family:inherit;transition:border-color .16s ease,color .16s ease;}
+.dws-scene.is-active{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);}
 
-/* 壁纸预览：静态上是内容卡，圆角与媒体比例统一；状态胶囊只承载文字。 */
-.dws-preview{position:relative;width:100%;aspect-ratio:16/9;min-height:150px;border-radius:16px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-3,#f2f2f7);display:flex;align-items:center;justify-content:center;}
-.dws-preview__media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background-size:cover;background-position:center;}
-.dws-preview__none{position:relative;font-size:13px;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.3));}
-.dws-preview__tag{position:absolute;left:12px;bottom:12px;min-height:26px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;font-size:12px;font-weight:500;color:#fff;background:rgba(0,0,0,.48);-webkit-backdrop-filter:blur(12px) saturate(160%);backdrop-filter:blur(12px) saturate(160%);}
+/* Live scene tiles */
+.dws-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;}
+.dws-tile{position:relative;display:flex;flex-direction:column;gap:0;padding:0;border-radius:14px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);cursor:pointer;font-family:inherit;text-align:left;transition:transform .16s var(--dws-ease),border-color .16s ease;}
+.dws-tile:hover{transform:translateY(-1px);}
+.dws-tile.is-active{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary);}
+.dws-tile__swatch{display:block;width:100%;aspect-ratio:16/9;}
+.dws-tile__name{padding:8px 10px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);}
 
-/* 左侧栏面板页：分组列表布局，页面背景是内容层；没有玻璃卡片堆叠。 */
-.dws-page{display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto;background:var(--dsw-alias-bg-base,#f2f2f7);color:var(--dsw-alias-label-primary,inherit);}
-.dws-page__inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:1040px;margin:0 auto;box-sizing:border-box;padding:28px clamp(20px,4vw,48px) 56px;}
-.dws-hero{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
-.dws-hero__mark{display:grid;place-items:center;width:52px;height:52px;flex:0 0 auto;border-radius:15px;color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-bg-layer-2,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));}
-.dws-hero__tt{display:flex;flex-direction:column;gap:3px;min-width:0;}
-.dws-hero__title{margin:0;font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em;color:var(--dsw-alias-label-primary,inherit);}
-.dws-hero__sub{margin:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-hero__actions{display:flex;align-items:center;gap:10px;margin-left:auto;}
-.dws-hero__switch{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-2,#fff);}
-.dws-hero__switch>span{font-size:13px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-banner{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-2,#fff);}
-.dws-banner .dws-note{margin-right:auto;font-size:13px;}
-.dws-openbtn{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:13px;cursor:pointer;}
-.dws-openbtn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(60,60,67,.09));color:var(--dsw-alias-label-primary,inherit);}
+/* Dropzone */
+.dws-drop{display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px;padding:10px 14px;border-radius:14px;border:1px dashed var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;text-align:center;transition:border-color .16s ease,background .16s ease;}
+.dws-drop.is-over{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary);}
 
-.dws-card--bare{margin:0;background:transparent;border:0;border-radius:0;overflow:visible;box-shadow:none;}
-.dws-card--bare .dws-body{display:flex;flex-direction:column;gap:14px;padding:0;}
-.dws-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start;}
-.dws-card--bare .dws-sec{gap:14px;padding:16px 18px;border-radius:16px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 1px 2px rgba(0,0,0,.03);}
-.dws-card--bare .dws-sec__title{font-size:15px;font-weight:600;}
-.dws-card--bare .dws-sec__meta{margin-left:auto;min-width:0;font-size:12px;font-weight:400;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.3));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Library grid */
+.dws-lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:10px;}
+.dws-lib__item{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);}
+.dws-lib__item.is-active{border:2px solid var(--dsw-alias-brand-primary);}
+.dws-lib__thumb{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border:0;padding:0;background:var(--dsw-alias-bg-layer-3);cursor:pointer;}
+.dws-lib__meta{display:flex;align-items:center;gap:4px;padding:5px 7px;}
+.dws-lib__name{flex:1;min-width:0;font-size:11px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-lib__del{width:22px;height:22px;flex:0 0 auto;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-state-error-primary);cursor:pointer;font-size:13px;line-height:20px;}
+.dws-lib__tag{position:absolute;left:6px;top:6px;padding:2px 6px;border-radius:999px;font-size:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);}
 
-.dws-pick{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px;align-items:stretch;}
-.dws-pick__left{display:flex;min-width:0;}
-.dws-pick__left>.dws-preview{height:100%;min-height:150px;aspect-ratio:auto;}
-.dws-pick__right{display:flex;flex-direction:column;gap:10px;min-width:0;justify-content:center;}
-.dws-pick__actions{display:flex;flex-wrap:wrap;gap:8px;}
-.dws-pick__url{display:flex;gap:8px;align-items:center;}
-
-.dws-foot{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:0 2px;}
-.dws-foot>.dws-note{flex:1 1 240px;min-width:0;}
-.dws-details{border-top:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.14));padding-top:10px;}
-.dws-details>summary{cursor:pointer;font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));list-style:none;}
-.dws-details>summary::-webkit-details-marker{display:none;}
-.dws-details>summary::before{content:"›";display:inline-block;margin-right:5px;transform:rotate(90deg);transition:transform .18s var(--dws-ease);}
-.dws-details[open]>summary::before{transform:rotate(-90deg);}
-.dws-details .dws-note{margin-top:8px;}
-
-@container dws-card (max-width:620px){
-  .dws-pick{grid-template-columns:1fr;}
-  .dws-pick__left>.dws-preview{min-height:132px;aspect-ratio:16/9;}
-  .dws-progGrid{grid-template-columns:1fr;}
-  .dws-fitRow>.dws-segment{margin-left:0;width:100%;justify-content:space-between;}
-  .dws-segment__item{flex:1;}
-}
-@media (max-width:900px){.dws-hero__actions{width:100%;margin-left:0;justify-content:flex-end;}}
-@media (prefers-reduced-motion:reduce){
-  .dws-switch,.dws-switch__knob,.dws-btn,.dws-prog__fill,.dws-prog__thumb,.dws-segment__item,.dws-scene__item,.dws-details>summary::before{transition:none!important;}
-}
-
-/* 设置卡片里的实心按钮 / 胶囊改为透明底，让壁纸透出来。
- * 由 markGlassButtons() 只给「计算背景为实色」的按钮打标，避免误伤本来就透明的 ghost / link。 */
-html[data-dws-active] [data-dws-glass]{background:transparent!important;background-image:none!important;color:var(--dsw-alias-label-primary)!important;}
-/* 图片生成插件的设置卡片挂在插件详情页（不在设置弹窗里），单独兜底。 */
-html[data-dws-active] .dsh-ig-save{background:transparent!important;background-image:none!important;color:var(--dsw-alias-label-primary)!important;}
+:is(.dws-btn,.dws-switch,.dws-input,.dws-prog__track,.dws-segment__item,.dws-scene,.dws-tab,.dws-tile,.dws-lib__thumb,.dws-lib__del):focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
+@media (prefers-reduced-motion:reduce){.dws-btn,.dws-switch,.dws-switch__knob,.dws-tab,.dws-tile{transition:none;}}
 `;
 
-
-/* ======================================================================
- * 应用层：壁纸元素 / token 覆盖（只覆盖透明度，不碰强调色）
- * ==================================================================== */
-
-let layerEl = null;
-let videoEl = null;
-let visibilityHandler = null;
-let objectUrl = null;
-let objectKey = null;
-let mediaSeq = 0;
-let mediaCache = Object.create(null);
-let baseColor = '#111318';
-let fgTokenNames = null;
+/* Contrast-safe transparency engine built on ctx.theme.overrideTokens. */
+let basePalette = null;
+let themeDisposer = null;
+let lastOverrideSig = '';
 let fgObserver = null;
-let fgScanTimer = 0;
-let glassRootObserver = null;
-let glassDialogObserver = null;
-let glassDialogEl = null;
-let glassRaf = 0;
-const fgPatchedRules = [];
+let fgTimer = 0;
+const fgPatched = [];
+
+function captureBasePalette() {
+  if (!HAS_DOM || !document.body) return { light: {}, dark: {} };
+  const body = document.body;
+  const hadDark = body.hasAttribute('data-ds-dark-theme');
+  const readAll = function () {
+    const cs = window.getComputedStyle(body);
+    const out = {};
+    for (let i = 0; i < ALPHA_TOKEN_NAMES.length; i++) {
+      const name = ALPHA_TOKEN_NAMES[i];
+      out[name] = cs.getPropertyValue(name).trim();
+    }
+    return out;
+  };
+  /* Synchronous attribute toggle: no paint occurs between reads, so no flash. */
+  body.removeAttribute('data-ds-dark-theme');
+  const light = readAll();
+  body.setAttribute('data-ds-dark-theme', '');
+  const dark = readAll();
+  if (hadDark) body.setAttribute('data-ds-dark-theme', '');
+  else body.removeAttribute('data-ds-dark-theme');
+  return { light: light, dark: dark };
+}
+
+function buildOverrideTokens(settings) {
+  const palette = basePalette || (basePalette = captureBasePalette());
+  const groups = {
+    base: clamp(settings.baseAlpha, 0, 100) / 100,
+    surface: clamp(settings.surfaceAlpha, 0, 100) / 100,
+    input: clamp(settings.inputAlpha, 0, 100) / 100,
+    menu: clamp(settings.menuAlpha, 0, 100) / 100,
+  };
+  const tokens = {};
+  for (let i = 0; i < ALPHA_TOKEN_NAMES.length; i++) {
+    const name = ALPHA_TOKEN_NAMES[i];
+    const group = ALPHA_TOKENS[name];
+    const light = palette.light[name];
+    const dark = palette.dark[name];
+    /* Tokens absent from the host theme (e.g. legacy fill-l1/l2) are left alone. */
+    if (!light && !dark) continue;
+    const l = light || dark, d = dark || light;
+    const solidKey = '--dws-solid-' + name.slice(2);
+    tokens[solidKey] = { light: opaqueColor(l), dark: opaqueColor(d) };
+    tokens[name] = {
+      light: applyAlpha(l, groups[group]),
+      dark: applyAlpha(d, groups[group]),
+    };
+  }
+  return tokens;
+}
+
+function paletteReady(p) {
+  if (!p) return false;
+  return !!(p.light['--dsw-alias-bg-base'] && p.dark['--dsw-alias-bg-base']);
+}
+function refreshThemeLayer(settings, themeService) {
+  disposeThemeLayer();
+  basePalette = null;
+  applyThemeLayer(settings, themeService);
+}
+let themeBusy = false;
+let themeRetry = 0;
+let themeArgs = null;
+function applyThemeLayer(settings, themeService) {
+  if (!HAS_DOM) return;
+  themeArgs = [settings, themeService];
+  if (!basePalette || !paletteReady(basePalette)) {
+    if (themeDisposer) { try { themeDisposer(); } catch (err) {} themeDisposer = null; lastOverrideSig = ''; }
+    basePalette = captureBasePalette();
+  }
+  if (!paletteReady(basePalette)) {
+    /* Host tokens may not be painted yet at first apply; retry shortly. */
+    if (!themeRetry) themeRetry = setTimeout(function () { themeRetry = 0; if (themeArgs) applyThemeLayer(themeArgs[0], themeArgs[1]); }, 300);
+    return;
+  }
+  if (themeService && typeof themeService.overrideTokens === 'function') {
+    const sig = [settings.baseAlpha, settings.surfaceAlpha, settings.inputAlpha, settings.menuAlpha].join(':');
+    if (sig === lastOverrideSig && themeDisposer) return;
+    if (themeDisposer) { try { themeDisposer(); } catch (err) {} themeDisposer = null; }
+    themeBusy = true;
+    try { themeDisposer = themeService.overrideTokens(PLUGIN_ID, buildOverrideTokens(settings)); }
+    finally { themeBusy = false; }
+    lastOverrideSig = sig;
+  } else {
+    /* Fallback for hosts without the theme service: minimal scoped style, no !important. */
+    let el = document.getElementById('dws-fallback-tokens');
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'dws-fallback-tokens';
+      el.dataset.plugin = PLUGIN_ID;
+      document.head.append(el);
+    }
+    const t = buildOverrideTokens(settings);
+    const light = [];
+    const dark = [];
+    Object.keys(t).forEach(function (k) {
+      light.push(k + ':' + t[k].light);
+      dark.push(k + ':' + t[k].dark);
+    });
+    el.textContent = 'body{' + light.join(';') + '}body[data-ds-dark-theme]{' + dark.join(';') + '}';
+  }
+}
+
+/* Narrow foreground guard: only foreground properties referencing our overridden
+ * background tokens are redirected to opaque counterparts. Original values are
+ * recorded and restored exactly on teardown. */
+function foregroundOpaqueValue(value) {
+  if (typeof value !== 'string' || value.indexOf('var(') === -1) return value;
+  return value.replace(FG_TOKEN_REF, function (m, name) {
+    return Object.prototype.hasOwnProperty.call(ALPHA_TOKENS, name)
+      ? 'var(--dws-solid-' + name.slice(2)
+      : m;
+  });
+}
+function patchForegroundStyle(style, owner) {
+  if (!style) return;
+  for (let i = 0; i < FG_PROPS.length; i++) {
+    const prop = FG_PROPS[i];
+    const value = style.getPropertyValue(prop);
+    if (!value) continue;
+    const next = foregroundOpaqueValue(value);
+    if (next === value) continue;
+    fgPatched.push({ style: style, prop: prop, value: value, priority: style.getPropertyPriority(prop), owner: owner });
+    try { style.setProperty(prop, next, style.getPropertyPriority(prop)); } catch (err) {}
+  }
+}
+function patchForegroundRules(list) {
+  if (!list) return;
+  for (let i = 0; i < list.length; i++) {
+    const rule = list[i];
+    if (rule.style) patchForegroundStyle(rule.style, null);
+    if (rule.cssRules && rule.cssRules.length) patchForegroundRules(rule.cssRules);
+  }
+}
+function scanForeground() {
+  if (!HAS_DOM) return;
+  const sheets = [];
+  for (let i = 0; i < document.styleSheets.length; i++) sheets.push(document.styleSheets[i]);
+  if (document.adoptedStyleSheets) {
+    for (let i = 0; i < document.adoptedStyleSheets.length; i++) sheets.push(document.adoptedStyleSheets[i]);
+  }
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    const node = sheet.ownerNode;
+    if (node && node.dataset && node.dataset.plugin === PLUGIN_ID) continue;
+    try { patchForegroundRules(sheet.cssRules); } catch (err) {}
+  }
+  const styled = document.body.querySelectorAll('[style]');
+  for (let i = 0; i < styled.length; i++) patchForegroundStyle(styled[i].style, styled[i]);
+}
+function scheduleForegroundScan() {
+  if (!HAS_DOM || fgTimer) return;
+  fgTimer = setTimeout(function () { fgTimer = 0; scanForeground(); }, 80);
+}
+function startForegroundCompat() {
+  if (!HAS_DOM) return;
+  scanForeground();
+  if (!fgObserver && typeof MutationObserver !== 'undefined' && document.head) {
+    fgObserver = new MutationObserver(scheduleForegroundScan);
+    fgObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+  }
+}
+function restoreForegroundTokens() {
+  for (let i = fgPatched.length - 1; i >= 0; i--) {
+    const e = fgPatched[i];
+    try { e.style.setProperty(e.prop, e.value, e.priority); } catch (err) {}
+  }
+  fgPatched.length = 0;
+}
+function stopForegroundCompat() {
+  if (fgObserver) { fgObserver.disconnect(); fgObserver = null; }
+  if (fgTimer) { clearTimeout(fgTimer); fgTimer = 0; }
+  restoreForegroundTokens();
+}
+function disposeThemeLayer() {
+  if (themeRetry) { clearTimeout(themeRetry); themeRetry = 0; }
+  themeArgs = null;
+  if (themeDisposer) { try { themeDisposer(); } catch (err) {} themeDisposer = null; }
+  lastOverrideSig = '';
+  const fallback = HAS_DOM && document.getElementById('dws-fallback-tokens');
+  if (fallback) fallback.remove();
+}
+
+
+/* Wallpaper layer: media, live scenes, slideshow, time-of-day, scrim, effects. */
+let layerEl = null;
+let stageEl = null;
+let videoEl = null;
+let liveCanvas = null;
+let liveCtx = null;
+let liveRaf = 0;
+let liveScene = '';
+let liveT0 = 0;
+let mediaEls = [];
+let parallaxHandler = null;
+let visibilityHandler = null;
+let mediaSeq = 0;
+let slideTimer = 0;
+let tintTimer = 0;
+const mediaCache = Object.create(null);
+let baseColor = '#151517';
+let controllerRef = null;
+let mountTimers = [];
 
 function ensureBaseStyle() {
   if (!HAS_DOM) return;
-  const existing = document.getElementById(STYLE_ID);
-  if (existing) {
-    /* HMR / 热更新时旧 <style> 会留着；sheet 变了就刷新，否则新 CSS 永不生效 */
-    if (existing.textContent !== SHEET) existing.textContent = SHEET;
-    return;
+  let el = document.getElementById(STYLE_ID);
+  if (!el) {
+    el = document.createElement('style');
+    el.id = STYLE_ID;
+    el.dataset.plugin = PLUGIN_ID;
+    document.head.append(el);
   }
-  const el = document.createElement('style');
-  el.id = STYLE_ID;
-  el.dataset.plugin = PLUGIN_ID;
-  el.textContent = SHEET;
-  document.head.append(el);
+  if (el.textContent !== SHEET) el.textContent = SHEET;
 }
-
+function purgeLayers(keep) {
+  const nodes = document.querySelectorAll('#' + LAYER_ID);
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i] !== keep) { try { nodes[i].remove(); } catch (err) {} }
+  }
+}
 function ensureLayer() {
   if (!HAS_DOM) return null;
+  purgeLayers(layerEl);
   if (layerEl && layerEl.isConnected) return layerEl;
   const el = document.createElement('div');
   el.id = LAYER_ID;
   el.dataset.plugin = PLUGIN_ID;
   el.setAttribute('aria-hidden', 'true');
+  stageEl = document.createElement('div');
+  stageEl.className = 'dws-stage';
+  videoEl = document.createElement('video');
+  videoEl.className = 'dws-video';
+  videoEl.muted = true; videoEl.loop = true; videoEl.autoplay = true; videoEl.playsInline = true;
+  videoEl.setAttribute('playsinline', ''); videoEl.setAttribute('muted', ''); videoEl.setAttribute('aria-hidden', 'true');
+  liveCanvas = createLiveCanvas();
+  liveCtx = null;
+  const tint = document.createElement('div'); tint.className = 'dws-tint';
+  const glow = document.createElement('div'); glow.className = 'dws-glow';
+  const scrim = document.createElement('div'); scrim.className = 'dws-scrim';
+  const vignette = document.createElement('div'); vignette.className = 'dws-vignette';
+  const grain = document.createElement('div'); grain.className = 'dws-grain';
+  stageEl.append(videoEl, liveCanvas, tint, glow);
+  el.append(stageEl, scrim, vignette, grain);
   document.body.insertBefore(el, document.body.firstChild);
   layerEl = el;
-  videoEl = null;
+  mediaEls = [];
   return el;
 }
-
-/* 底色 / 面板底色：只用宿主原生的浅深两套值。
- * 插件不再提供主题色设置（强调色已移除），所以这里没有「用户挑的颜色」这条分支，
- * 只为把透明度叠上去需要一对确定的 RGB。 */
-function themeModeColor(role, mode) {
-  if (role === 'base') return mode === 'dark' ? '#151517' : '#FFFFFF';
-  return mode === 'dark' ? '#1B1C1E' : '#FFFFFF';
-}
-
-/**
- * 把设置投影成一组 CSS 自定义属性（宿主的设计令牌 alias 层）。
- * 一切与透明度相关的属性都走 alias 层，深色模式单独一组声明，`!important`
- * 只作用在这些变量上，避免和宿主自己的主题表打架。
- */
-function modeTokens(settings, mode) {
-  const base = themeModeColor('base', mode);
-  const panel = themeModeColor('panel', mode);
-  /* 主背景蒙层：0% = 不遮底（壁纸从主背景透出来），100% = 完全盖住壁纸。
-     注意别写成 1 - x/100，那样默认值 0 会让底板全不透明，壁纸等于白装。 */
-  const baseAlpha = clamp(settings.baseAlpha, 0, 100) / 100;
-  const sA = clamp(settings.surfaceAlpha, 0, 100) / 100;
-  const iA = clamp(settings.inputAlpha, 0, 100) / 100;
-  const mA = clamp(settings.menuAlpha, 0, 100) / 100;
-
-  const l2 = mixHex(panel, base, 0.08);
-  const l3 = mixHex(panel, base, 0.14);
-  const mod = mixHex(panel, base, 0.06);
-  const side = mixHex(panel, base, 0.04);
-  const overlay = mixHex(panel, base, 0.1);
-
-  const tokens = {
-    '--dsw-alias-bg-base': rgba(base, baseAlpha),
-    '--dsw-alias-bg-layer-1': rgba(panel, sA),
-    '--dsw-alias-bg-layer-2': rgba(l2, sA),
-    '--dsw-alias-bg-layer-3': rgba(l3, sA),
-    '--dsw-alias-bg-overlay': rgba(overlay, sA),
-    '--dsw-alias-bg-module-platform': rgba(mod, sA),
-    '--dsw-specific-sidebar-fill': rgba(side, sA),
-    '--dsw-specific-bubble': rgba(panel, Math.min(1, sA + 0.06)),
-    '--dsw-alias-fill-l1': rgba(mod, sA),
-    '--dsw-alias-fill-l2': rgba(overlay, sA),
-    '--dsw-specific-menu': rgba(l3, mA),
-    '--dsw-menu-surface-fill': rgba(l3, mA),
-    '--dsw-specific-input-major': rgba(panel, iA),
-  };
-
-  /* 同一批令牌的不透明原色。宿主和插件有时把背景令牌当反色前景用
-   * （主按钮文字 color: var(--dsw-alias-bg-layer-1/3)、实心 Tag 的文字用 bg-layer-3），
-   * 透明度一叠上去，这些文字就跟着变成半透明，看起来发虚、像变大了。
-   * 前景兼容层只把这些前景声明改指到这里的实色，不动背景的透明令牌。 */
-  const solid = {
-    '--dsw-alias-bg-base': base,
-    '--dsw-alias-bg-layer-1': panel,
-    '--dsw-alias-bg-layer-2': l2,
-    '--dsw-alias-bg-layer-3': l3,
-    '--dsw-alias-bg-overlay': overlay,
-    '--dsw-alias-bg-module-platform': mod,
-    '--dsw-specific-sidebar-fill': side,
-    '--dsw-specific-bubble': panel,
-    '--dsw-alias-fill-l1': mod,
-    '--dsw-alias-fill-l2': overlay,
-    '--dsw-specific-menu': l3,
-    '--dsw-menu-surface-fill': l3,
-    '--dsw-specific-input-major': panel,
-  };
-
-  return { base: base, tokens: tokens, solid: solid };
-}
-
-function decl(obj) {
-  return Object.keys(obj)
-    .map(function (k) {
-      return k + ':' + obj[k] + '!important';
-    })
-    .join(';');
-}
-
-function solidDecl(obj) {
-  return Object.keys(obj)
-    .map(function (k) {
-      return '--dws-opaque-' + k.slice(2) + ':' + obj[k];
-    })
-    .join(';');
-}
-
-function writeTokens(settings) {
-  if (!HAS_DOM) return;
-  let el = document.getElementById(TOKENS_STYLE_ID);
-  if (!el) {
-    el = document.createElement('style');
-    el.id = TOKENS_STYLE_ID;
-    el.dataset.plugin = PLUGIN_ID;
-    document.head.append(el);
-  }
-  const light = modeTokens(settings, 'light');
-  const dark = modeTokens(settings, 'dark');
-  baseColor = light.base;
-  fgTokenNames = Object.create(null);
-  Object.keys(light.tokens).forEach(function (k) {
-    fgTokenNames[k] = true;
-  });
-  el.textContent =
-    'body{' +
-    decl(light.tokens) +
-    ';' +
-    solidDecl(light.solid) +
-    '}\n' +
-    'body[data-ds-dark-theme],body[data-theme="dark"],html[data-theme="dark"] body{' +
-    decl(dark.tokens) +
-    ';' +
-    solidDecl(dark.solid) +
-    '}\n' +
-    'body[data-ds-dark-theme]{--dws-base-color:' +
-    dark.base +
-    '}\n';
-}
-
-
-/* ======================================================================
- * 前景色兼容层
- * ----------------------------------------------------------------------
- * 壁纸为了透明，把 --dsw-alias-bg-* 等背景令牌改成 rgba(..., 低透明度)。
- * 宿主和插件的主按钮、实心标签会把同一个令牌当「反色文字」用；令牌一变透明，
- * 文字颜色也跟着半透明，在设置卡片里表现为字发虚 / 看起来变大。
- *
- * 做法：遍历所有已注入样式表，只把「前景属性里引用被覆盖令牌」的声明改指向
- * --dws-opaque-* 实色变量；背景声明保持原样，所以面板、输入框、按钮底仍然透明。
- * 直接改 CSSOM 声明而不是追加 !important 覆盖，保持原有选择器优先级与级联顺序。
- * 新样式注入时由 head 的 MutationObserver 补扫；卸载 / 关闭壁纸时逐条还原。
- * ==================================================================== */
-
-function foregroundOpaqueValue(value) {
-  if (!fgTokenNames || typeof value !== 'string') return value;
-  return value.replace(FOREGROUND_TOKEN_REF, function (m, name) {
-    return fgTokenNames[name] ? 'var(--dws-opaque-' + name.slice(2) : m;
-  });
-}
-
-function patchForegroundStyle(style) {
-  if (!style) return;
-  for (var i = 0; i < FOREGROUND_PROPS.length; i++) {
-    var prop = FOREGROUND_PROPS[i];
-    var value = style.getPropertyValue(prop);
-    if (!value || value.indexOf('var(') === -1) continue;
-    var next = foregroundOpaqueValue(value);
-    if (next === value) continue;
-    fgPatchedRules.push({
-      style: style,
-      prop: prop,
-      value: value,
-      priority: style.getPropertyPriority(prop),
-    });
-    style.setProperty(prop, next, style.getPropertyPriority(prop));
+function mountLayerToRoot() {
+  /* Keep the layer as the first child of <body>, behind #root. React owns #root
+   * children and clears unknown nodes on boot/hydration, which would delete a
+   * layer mounted there. */
+  if (!layerEl || !document.body) return;
+  if (!layerEl.isConnected) { document.body.insertBefore(layerEl, document.body.firstChild); return; }
+  if (layerEl.parentElement !== document.body || document.body.firstChild !== layerEl) {
+    document.body.insertBefore(layerEl, document.body.firstChild);
   }
 }
-
-function patchForegroundRules(list) {
-  if (!list) return;
-  for (var i = 0; i < list.length; i++) {
-    var rule = list[i];
-    if (rule.style) patchForegroundStyle(rule.style);
-    if (rule.cssRules && rule.cssRules.length) patchForegroundRules(rule.cssRules);
-  }
+function scheduleLayerMount() {
+  for (let i = 0; i < mountTimers.length; i++) clearTimeout(mountTimers[i]);
+  mountTimers = [0, 120, 400, 1000, 2500].map(function (ms) { return setTimeout(mountLayerToRoot, ms); });
 }
-
-function scanForegroundTokens() {
-  if (!HAS_DOM || !fgTokenNames) return;
-  var sheets = [];
-  var i;
-  for (i = 0; i < document.styleSheets.length; i++) sheets.push(document.styleSheets[i]);
-  if (document.adoptedStyleSheets) {
-    for (i = 0; i < document.adoptedStyleSheets.length; i++) sheets.push(document.adoptedStyleSheets[i]);
-  }
-  for (i = 0; i < sheets.length; i++) {
-    var sheet = sheets[i];
-    var owner = sheet.ownerNode;
-    if (owner && owner.dataset && owner.dataset.plugin === PLUGIN_ID) continue;
-    try {
-      patchForegroundRules(sheet.cssRules);
-    } catch (err) {
-      /* 跨源样式表读不到 cssRules，跳过 */
-    }
-  }
-}
-
-function scheduleForegroundScan() {
-  if (!HAS_DOM || fgScanTimer) return;
-  fgScanTimer = setTimeout(function () {
-    fgScanTimer = 0;
-    scanForegroundTokens();
-  }, 80);
-}
-
-function startForegroundCompat() {
-  if (!HAS_DOM) return;
-  scanForegroundTokens();
-  if (!fgObserver && typeof MutationObserver !== 'undefined' && document.head) {
-    fgObserver = new MutationObserver(function () {
-      scheduleForegroundScan();
-    });
-    fgObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
-  }
-}
-
-function restoreForegroundTokens() {
-  for (var i = fgPatchedRules.length - 1; i >= 0; i--) {
-    var entry = fgPatchedRules[i];
-    try {
-      entry.style.setProperty(entry.prop, entry.value, entry.priority);
-    } catch (err) {
-      /* 样式表已销毁，无需还原 */
-    }
-  }
-  fgPatchedRules.length = 0;
-}
-
-function stopForegroundCompat() {
-  if (fgObserver) {
-    fgObserver.disconnect();
-    fgObserver = null;
-  }
-  if (fgScanTimer) {
-    clearTimeout(fgScanTimer);
-    fgScanTimer = 0;
-  }
-  restoreForegroundTokens();
-}
-
-
-/* ======================================================================
- * 设置卡片按钮透明
- * ----------------------------------------------------------------------
- * 只处理设置弹窗里「计算背景为实色」的按钮 / 链接按钮 / 实心标签：
- * 给它们打上 data-dws-glass，由 SHEET 里的规则改成透明底 + 主题前景色。
- * 已经是半透明令牌底色的按钮不动；开关（role=switch / class 含 switch）不动，
- * 左侧导航也不动，避免选中态失去辨识。弹窗出现与内部变化由 MutationObserver
- * 驱动，rAF 合并扫描，取消常驻轮询。 */
-
-function colorAlpha(value) {
-  if (!value) return 0;
-  var v = String(value).trim();
-  if (v === 'transparent') return 0;
-  var slash = v.lastIndexOf('/');
-  if (slash !== -1) {
-    var part = v.slice(slash + 1).replace(')', '').trim();
-    var pct = part.charAt(part.length - 1) === '%';
-    var a = parseFloat(part);
-    if (isFinite(a)) return pct ? a / 100 : a;
-  }
-  var m = /^rgba?\(([^)]+)\)$/i.exec(v);
-  if (m) {
-    var parts = m[1].split(/[,\s]+/).filter(Boolean);
-    if (parts.length >= 4) return parseFloat(parts[3]);
-    return 1;
-  }
-  return 1;
-}
-
-function clearGlassMarks() {
-  if (!HAS_DOM) return;
-  var marked = document.querySelectorAll('[' + GLASS_ATTR + ']');
-  for (var i = 0; i < marked.length; i++) marked[i].removeAttribute(GLASS_ATTR);
-}
-
-function markGlassButtons() {
-  if (!HAS_DOM) return;
-  var dialog = document.querySelector(SETTINGS_DIALOG_SELECTOR);
-  if (!dialog) {
-    clearGlassMarks();
-    return;
-  }
-  var nodes = dialog.querySelectorAll('button, a, [role="button"], [data-tone="solid"]');
-  for (var i = 0; i < nodes.length; i++) {
-    var el = nodes[i];
-    var skip = false;
-    try {
-      if (el.closest('nav')) skip = true;
-      if (el.closest('.dws-card,.dws-page')) skip = true;
-    } catch (err) {
-      /* ignore */
-    }
-    if (el.getAttribute('role') === 'switch' || /switch/i.test(String(el.className || ''))) skip = true;
-    if (skip || !el.getClientRects().length) {
-      if (el.hasAttribute(GLASS_ATTR)) el.removeAttribute(GLASS_ATTR);
-      continue;
-    }
-    if (el.hasAttribute(GLASS_ATTR)) continue;
-    var cs = window.getComputedStyle(el);
-    var solidBg = colorAlpha(cs.backgroundColor) >= 0.85;
-    var hasBgImage = cs.backgroundImage && cs.backgroundImage !== 'none';
-    if (solidBg || hasBgImage) el.setAttribute(GLASS_ATTR, '1');
-  }
-}
-
-function startGlassButtons() {
-  if (!HAS_DOM) return;
-  markGlassButtons();
-  if (!glassRootObserver && document.body && typeof MutationObserver !== 'undefined') {
-    glassRootObserver = new MutationObserver(scheduleGlassMark);
-    glassRootObserver.observe(document.body, { childList: true });
-  }
-}
-
-function bindGlassDialog(dialog) {
-  if (glassDialogObserver) {
-    glassDialogObserver.disconnect();
-    glassDialogObserver = null;
-  }
-  glassDialogEl = dialog;
-  if (dialog && typeof MutationObserver !== 'undefined') {
-    glassDialogObserver = new MutationObserver(scheduleGlassMark);
-    glassDialogObserver.observe(dialog, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'style', 'data-tone'],
-    });
-  }
-}
-
-function scheduleGlassMark() {
-  if (glassRaf) return;
-  const run = function () {
-    glassRaf = 0;
-    const dialog = document.querySelector(SETTINGS_DIALOG_SELECTOR);
-    if (dialog !== glassDialogEl) bindGlassDialog(dialog);
-    markGlassButtons();
-  };
-  if (typeof requestAnimationFrame === 'function') glassRaf = requestAnimationFrame(run);
-  else glassRaf = setTimeout(run, 16);
-}
-
-function stopGlassButtons() {
-  if (glassRootObserver) {
-    glassRootObserver.disconnect();
-    glassRootObserver = null;
-  }
-  if (glassDialogObserver) {
-    glassDialogObserver.disconnect();
-    glassDialogObserver = null;
-  }
-  glassDialogEl = null;
-  if (glassRaf) {
-    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(glassRaf);
-    else clearTimeout(glassRaf);
-    glassRaf = 0;
-  }
-  clearGlassMarks();
-}
-
-function stopVideo() {
-  if (videoEl) {
-    try {
-      videoEl.pause();
-      videoEl.removeAttribute('src');
-      videoEl.load();
-      videoEl.remove();
-    } catch (err) {
-      /* ignore */
-    }
-    videoEl = null;
-  }
-}
-
 function revokeOne(key) {
   const url = mediaCache[key];
-  if (!url) return;
-  try {
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    /* ignore */
-  }
-  delete mediaCache[key];
+  if (url) { try { URL.revokeObjectURL(url); } catch (err) {} delete mediaCache[key]; }
 }
-
 function revokeAll() {
   Object.keys(mediaCache).forEach(revokeOne);
-  mediaCache = Object.create(null);
-  objectUrl = null;
-  objectKey = null;
+}
+function mediaUrlFor(item, settings) {
+  if (!item) return Promise.resolve(null);
+  if (mediaCache[item.id]) return Promise.resolve(mediaCache[item.id]);
+  return idbGet(item.id).then(function (blob) {
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    mediaCache[item.id] = url;
+    return url;
+  }).catch(function () { return null; });
+}
+function stopVideo() {
+  if (videoEl) {
+    try { videoEl.pause(); videoEl.removeAttribute('src'); videoEl.load(); } catch (err) {}
+  }
+}
+function clearMediaEls() {
+  for (let i = 0; i < mediaEls.length; i++) { try { mediaEls[i].remove(); } catch (err) {} }
+  mediaEls = [];
+}
+function ensureVisibilityHandler() {
+  if (visibilityHandler || !HAS_DOM) return;
+  visibilityHandler = function () {
+    if (videoEl) {
+      if (document.hidden || prefersReducedMotion()) videoEl.pause();
+      else if (videoEl.getAttribute('src')) { const p = videoEl.play(); if (p && p.catch) p.catch(function () {}); }
+    }
+    if (document.hidden) stopLiveLoop();
+    else if (liveScene && layerEl && layerEl.getAttribute('data-kind') === 'scene') startLiveLoop();
+  };
+  document.addEventListener('visibilitychange', visibilityHandler);
+}
+function ensureParallax() {
+  if (parallaxHandler || !HAS_DOM) return;
+  parallaxHandler = function (e) {
+    if (!layerEl || !layerEl.hasAttribute('data-parallax') || prefersReducedMotion()) return;
+    const x = clamp((num(e.clientX, 0) / (window.innerWidth || 1)) * 2 - 1, -1, 1);
+    const y = clamp((num(e.clientY, 0) / (window.innerHeight || 1)) * 2 - 1, -1, 1);
+    layerEl.style.setProperty('--dws-px', (-x * 14).toFixed(1) + 'px');
+    layerEl.style.setProperty('--dws-py', (-y * 10).toFixed(1) + 'px');
+  };
+  window.addEventListener('pointermove', parallaxHandler, { passive: true });
+}
+function applyFit(settings) {
+  if (!layerEl) return;
+  if (settings.parallax) { layerEl.setAttribute('data-parallax', ''); ensureParallax(); }
+  else { layerEl.removeAttribute('data-parallax'); layerEl.style.setProperty('--dws-px', '0px'); layerEl.style.setProperty('--dws-py', '0px'); }
+  layerEl.setAttribute('data-transition', TRANSITIONS.indexOf(settings.transition) >= 0 ? settings.transition : 'fade');
+}
+function sampleImage(url) {
+  if (!url || typeof Image === 'undefined') return Promise.resolve(null);
+  return new Promise(function (resolve) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = function () {
+      try {
+        const c = document.createElement('canvas');
+        c.width = 24; c.height = 14;
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, 24, 14);
+        const d = g.getImageData(0, 0, 24, 14).data;
+        let sum = 0, r = 0, gg = 0, b = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          sum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+          r += d[i]; gg += d[i + 1]; b += d[i + 2];
+        }
+        const n = d.length / 4;
+        resolve({ luminance: sum / n, accent: vividAccent(r / n, gg / n, b / n) });
+      } catch (err) { resolve(null); }
+    };
+    img.onerror = function () { resolve(null); };
+    img.src = url;
+  });
+}
+function applyWallpaperVars(settings, sample) {
+  if (!HAS_DOM || !document.body) return;
+  const body = document.body;
+  const dark = body.hasAttribute('data-ds-dark-theme');
+  let scrim = clamp(settings.scrim, 0, 100) / 100;
+  const luminance = sample ? sample.luminance : null;
+  if (settings.autoScrim) {
+    const floor = dark ? 0.14 : 0.18;
+    if (luminance === null || luminance === undefined) scrim = Math.max(scrim, floor);
+    else if (dark && luminance > 0.55) scrim = Math.max(scrim, Math.min(0.55, floor + (luminance - 0.55) * 0.9));
+    else if (!dark && luminance < 0.45) scrim = Math.max(scrim, Math.min(0.5, floor + (0.45 - luminance) * 0.8));
+  }
+  body.style.setProperty('--dws-wall-opacity', String(clamp(settings.wallOpacity, 0, 100) / 100));
+  body.style.setProperty('--dws-blur', clamp(settings.blurPx, 0, 40) + 'px');
+  body.style.setProperty('--dws-scrim', String(Math.round(scrim * 1000) / 1000));
+  body.style.setProperty('--dws-base-color', dark ? '#0b0d12' : '#ffffff');
+  body.style.setProperty('--dws-glow', String(clamp(settings.glow, 0, 100) / 100));
+  body.style.setProperty('--dws-vignette', String(clamp(settings.vignette, 0, 100) / 100));
+  body.style.setProperty('--dws-grain', String(clamp(settings.grain, 0, 100) / 100 * 0.35));
+  body.style.setProperty('--dws-accent', sample && sample.accent ? sample.accent : '120,150,255');
+  body.style.setProperty('--dws-tint', settings.timeTint ? (TINTS[timePhase()] || 'transparent') : 'transparent');
+  body.style.setProperty('--dws-glass-blur', clamp(settings.glassBlur, 0, 40) + 'px');
+  body.style.setProperty('--dws-grade', GRADES[settings.grade] || 'none');
+  if (settings.glassBlur > 0) document.documentElement.setAttribute('data-dws-glass', '');
+  else document.documentElement.removeAttribute('data-dws-glass');
+  baseColor = dark ? '#0b0d12' : '#ffffff';
 }
 
-function mediaUrlFor(settings) {
-  const media = settings.media;
-  if (!media || media.kind !== 'upload') return Promise.resolve(null);
-  if (mediaCache[media.blobId]) return Promise.resolve(mediaCache[media.blobId]);
-  return idbGet(media.blobId)
-    .then(function (blob) {
-      if (!blob) return null;
-      const url = URL.createObjectURL(blob);
-      mediaCache[media.blobId] = url;
-      return url;
-    })
-    .catch(function () {
-      return null;
-    });
+/* ---------- Live scenes: WebGL fragment shaders (30fps, DPR capped) with Canvas 2D fallback ---------- */
+const LIVE_ACCENTS = { aurora: '60,200,170', silk: '220,120,180', dune: '240,150,90', tide: '50,170,230', nebula: '150,110,255', ember: '240,120,50' };
+const SHADER_VS = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+const SHADER_COMMON = [
+  'precision mediump float;',
+  'uniform vec2 R;uniform float T;',
+  'float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
+  'float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}',
+  'float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.03+vec2(17.3,9.1);a*=.5;}return v;}',
+  ''
+].join('\n');
+const SHADER_SCENES = {
+  aurora: [
+    'void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;float t=T*.12;',
+    'vec3 c=mix(vec3(.01,.035,.11),vec3(.02,.10,.20),smoothstep(-.6,.7,u.y));',
+    'float band=fbm(vec2(u.x*1.6+t*2.,u.y*2.4-t*.6));',
+    'float curtain=smoothstep(.42,.86,band+ .18*sin(u.x*3.+t*6.));',
+    'float sway=.5+.5*sin(u.x*4.+t*3.+band*4.);',
+    'vec3 g=mix(vec3(.10,.95,.72),vec3(.55,.35,1.),sway);',
+    'float y=exp(-pow((u.y-.12-.22*sin(u.x*2.+t*2.))/.26,2.));',
+    'c+=g*curtain*y*1.25;',
+    'float s=n(u*90.+t);c+=vec3(.9,.95,1.)*step(.996,s)*.5;',
+    'gl_FragColor=vec4(c,1.);}'
+  ].join(''),
+  silk: [
+    'void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;float t=T*.25;',
+    'vec3 c=mix(vec3(.10,.04,.18),vec3(.42,.12,.34),smoothstep(-.7,.7,u.y));',
+    'for(int i=0;i<4;i++){float fi=float(i);float w=u.y+fi*.22;',
+    'float f=fbm(vec2(u.x*1.2+t*.6+fi*3.1,w*2.6-t*.4));',
+    'float band=smoothstep(.35,.75,f)*smoothstep(.95,.2,abs(w-.1*sin(u.x*2.+t+fi)));',
+    'vec3 col=mix(vec3(1.,.42,.62),vec3(1.,.72,.45),f);',
+    'c+=col*band*.55;}',
+    'c+=vec3(.4,.15,.55)*.25*fbm(vec2(u.x*3.-t,u.y*3.));',
+    'gl_FragColor=vec4(c,1.);}'
+  ].join(''),
+  dune: [
+    'void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;float t=T*.06;',
+    'vec3 c=mix(vec3(.10,.05,.22),vec3(.90,.45,.42),smoothstep(-.7,.55,u.y));',
+    'c=mix(c,vec3(1.,.80,.55),smoothstep(.1,.6,u.y)*.55);',
+    'vec2 s=vec2(.30,.12);float d=length(u-s);',
+    'c+=vec3(1.,.88,.65)*smoothstep(.20,.0,d)*.9;',
+    'for(int i=0;i<4;i++){float fi=float(i);',
+    'float ridge=.55-fi*.22+.08*sin(u.x*(3.+fi)+t*4.+fi*1.7)+.04*fbm(vec2(u.x*4.+fi,t+fi));',
+    'float m=smoothstep(ridge+.008,ridge-.008,u.y-.6);',
+    'vec3 rc=mix(vec3(.62,.22,.42),vec3(.16,.06,.18),fi/3.);',
+    'c=mix(c,rc,m);}',
+    'gl_FragColor=vec4(c,1.);}'
+  ].join(''),
+  tide: [
+    'void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;float t=T*.35;',
+    'vec3 c=mix(vec3(.01,.05,.13),vec3(.05,.24,.38),smoothstep(-.7,.6,u.y));',
+    'for(int i=0;i<6;i++){float fi=float(i);',
+    'float y=-.55+fi*.20+.05*sin(u.x*(5.+fi)+t*(1.+fi*.2)+fi*1.3);',
+    'float w=.012+.006*sin(u.x*9.-t*2.+fi);',
+    'float line=smoothstep(w,0.,abs(u.y-y));',
+    'c+=vec3(.35,.85,1.)*line*(.18+.07*fi);}',
+    'float sp=fbm(vec2(u.x*3.+t*.3,u.y*6.-t));',
+    'c+=vec3(.4,.8,1.)*smoothstep(.62,.85,sp)*.18;',
+    'gl_FragColor=vec4(c,1.);}'
+  ].join(''),
+  nebula: [
+    'void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;float t=T*.05;',
+    'vec3 c=vec3(.015,.02,.06);',
+    'for(int i=0;i<3;i++){float fi=float(i);',
+    'vec2 p=u*(1.6+fi*.8)+vec2(t*(1.+fi),-t*.6)+fi*4.3;',
+    'float f=fbm(p+fbm(p*1.7+t)*1.4);',
+    'vec3 col=mix(vec3(.35,.2,.85),vec3(.95,.35,.65),smoothstep(.3,.8,f));',
+    'c+=col*pow(f,2.2)*.9;}',
+    'float s=n(u*110.+floor(t*3.));c+=vec3(1.)*step(.994,s)*.8;',
+    'gl_FragColor=vec4(c,1.);}'
+  ].join(''),
+  ember: [
+    'void main(){vec2 u=(gl_FragCoord.xy-.5*R)/R.y;float t=T*.18;',
+    'vec3 c=mix(vec3(.05,.02,.02),vec3(.55,.18,.05),smoothstep(-.6,.55,u.y));',
+    'float f=fbm(vec2(u.x*2.2+t*.4,u.y*3.2-t*.8));',
+    'c+=vec3(1.,.55,.15)*pow(f,2.6)*1.4;',
+    'float glow=exp(-length(u-vec2(.0,-.35))*3.2);',
+    'c+=vec3(1.,.72,.3)*glow*.55;',
+    'float sp=n(u*70.+vec2(0.,-t*3.));',
+    'c+=vec3(1.,.6,.25)*step(.992,sp)*.9;',
+    'gl_FragColor=vec4(c,1.);}'
+  ].join(''),
+};
+const LIVE_ACCENTS_OLD = LIVE_ACCENTS;
+let glState = null;
+let liveMode = 'canvas';
+function glCompile(gl, type, src) {
+  const s = gl.createShader(type);
+  if (!s) return null;
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { gl.deleteShader(s); return null; }
+  return s;
+}
+function initGL(canvas, sceneId) {
+  if (!canvas || !SHADER_SCENES[sceneId]) return null;
+  let gl = null;
+  try { gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' }); } catch (err) { gl = null; }
+  if (!gl) return null;
+  const vs = glCompile(gl, gl.VERTEX_SHADER, SHADER_VS);
+  const fs = glCompile(gl, gl.FRAGMENT_SHADER, SHADER_COMMON + SHADER_SCENES[sceneId]);
+  if (!vs || !fs) return null;
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl.deleteProgram(prog); return null; }
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.useProgram(prog);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  return { gl: gl, prog: prog, buf: buf, uR: gl.getUniformLocation(prog, 'R'), uT: gl.getUniformLocation(prog, 'T'), scene: sceneId };
+}
+function glResize() {
+  if (!glState || !liveCanvas) return;
+  const gl = glState.gl;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.max(1, Math.round((liveCanvas.clientWidth || window.innerWidth || 1280) * dpr * 0.6));
+  const h = Math.max(1, Math.round((liveCanvas.clientHeight || window.innerHeight || 720) * dpr * 0.6));
+  if (liveCanvas.width !== w || liveCanvas.height !== h) { liveCanvas.width = w; liveCanvas.height = h; }
+  gl.viewport(0, 0, w, h);
+}
+function drawGLFrame(t) {
+  if (!glState) return;
+  const gl = glState.gl;
+  glResize();
+  gl.uniform2f(glState.uR, liveCanvas.width, liveCanvas.height);
+  gl.uniform1f(glState.uT, t);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+function disposeGL() {
+  if (!glState) return;
+  const gl = glState.gl;
+  try {
+    gl.deleteBuffer(glState.buf); gl.deleteProgram(glState.prog);
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+  } catch (err) {}
+  glState = null;
+}
+/* A canvas element is permanently bound to its first context type, so every live
+ * scene start gets a fresh element: WebGL first, Canvas 2D only as fallback. */
+function createLiveCanvas() {
+  const c = document.createElement('canvas');
+  c.className = 'dws-live';
+  c.width = 320; c.height = 180;
+  c.setAttribute('aria-hidden', 'true');
+  return c;
+}
+/* Fallback Canvas 2D scenes for hosts without WebGL. */
+const LIVE_ACCENTS_C2D = LIVE_ACCENTS;
+let liveBgCache = null;
+let liveBgKey = '';
+function liveBg(g, w, h, id) {
+  const key = id + ':' + w + 'x' + h;
+  if (liveBgKey === key && liveBgCache) return liveBgCache;
+  const grad = g.createLinearGradient(0, 0, 0, h);
+  if (id === 'silk') { grad.addColorStop(0, '#1a0f2e'); grad.addColorStop(0.5, '#3a1545'); grad.addColorStop(1, '#6a1f4a'); }
+  else if (id === 'dune') { grad.addColorStop(0, '#2a1636'); grad.addColorStop(0.45, '#a8446e'); grad.addColorStop(0.75, '#f0a26a'); grad.addColorStop(1, '#ffe0b0'); }
+  else if (id === 'tide') { grad.addColorStop(0, '#03101f'); grad.addColorStop(0.5, '#0a2c4c'); grad.addColorStop(1, '#0d4a6b'); }
+  else if (id === 'nebula') { grad.addColorStop(0, '#05060f'); grad.addColorStop(0.5, '#1e1550'); grad.addColorStop(1, '#5a1a5e'); }
+  else if (id === 'ember') { grad.addColorStop(0, '#0d0605'); grad.addColorStop(0.55, '#4a1608'); grad.addColorStop(1, '#a8401a'); }
+  else { grad.addColorStop(0, '#06142b'); grad.addColorStop(1, '#0b1f3a'); }
+  liveBgKey = key; liveBgCache = grad;
+  return grad;
+}
+function liveAurora(g, w, h, t) {
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#06142b'; g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 4; i++) {
+    const base = h * (0.22 + i * 0.12);
+    const amp = h * (0.10 + i * 0.03);
+    const grad = g.createLinearGradient(0, base - amp, 0, base + amp * 2.4);
+    grad.addColorStop(0, 'rgba(60,255,200,0)');
+    grad.addColorStop(0.35, i % 2 ? 'rgba(130,110,255,0.5)' : 'rgba(50,240,200,0.55)');
+    grad.addColorStop(1, 'rgba(20,80,160,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(0, h);
+    for (let x = 0; x <= w; x += 8) {
+      const y = base + Math.sin(x * 0.012 + t * (0.5 + i * 0.13) + i * 1.7) * amp + Math.sin(x * 0.027 - t * 0.7 + i) * amp * 0.4;
+      g.lineTo(x, y);
+    }
+    g.lineTo(w, h); g.closePath(); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+function liveSilk(g, w, h, t) {
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = liveBg(g, w, h, 'silk'); g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 5; i++) {
+    const y0 = h * (0.15 + i * 0.17);
+    const grad = g.createLinearGradient(0, y0 - 20, 0, y0 + 30);
+    grad.addColorStop(0, i % 2 ? 'rgba(255,170,120,0)' : 'rgba(255,140,180,0)');
+    grad.addColorStop(0.5, i % 2 ? 'rgba(255,170,120,0.34)' : 'rgba(255,140,190,0.38)');
+    grad.addColorStop(1, 'rgba(120,60,200,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(0, h);
+    for (let x = 0; x <= w; x += 6) {
+      const y = y0 + Math.sin(x * 0.02 + t * (0.6 + i * 0.1) + i * 2.1) * 22 + Math.sin(x * 0.05 - t * 0.9 + i) * 8;
+      g.lineTo(x, y);
+    }
+    g.lineTo(w, h); g.closePath(); g.fill();
+  }
+}
+function liveDune(g, w, h, t) {
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = liveBg(g, w, h, 'dune'); g.fillRect(0, 0, w, h);
+  const sun = g.createRadialGradient(w * 0.68, h * 0.42, 2, w * 0.68, h * 0.42, h * 0.36);
+  sun.addColorStop(0, 'rgba(255,240,200,0.9)'); sun.addColorStop(1, 'rgba(255,200,140,0)');
+  g.fillStyle = sun; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 4; i++) {
+    const base = h * (0.55 + i * 0.12);
+    const cols = ['#7a2a52', '#5a1f42', '#3d1633', '#26102a'];
+    g.fillStyle = cols[i];
+    g.beginPath();
+    g.moveTo(0, h);
+    for (let x = 0; x <= w; x += 6) {
+      const y = base + Math.sin(x * (0.014 + i * 0.004) + t * (0.25 + i * 0.06) + i * 1.3) * (14 - i * 2);
+      g.lineTo(x, y);
+    }
+    g.lineTo(w, h); g.closePath(); g.fill();
+  }
+}
+function liveTide(g, w, h, t) {
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = liveBg(g, w, h, 'tide'); g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 9; i++) {
+    const y0 = h * (0.18 + i * 0.095);
+    g.strokeStyle = 'rgba(120,220,255,' + (0.05 + (i % 3) * 0.035) + ')';
+    g.lineWidth = 1 + (i % 3) * 0.6;
+    g.beginPath();
+    for (let x = 0; x <= w; x += 6) {
+      const y = y0 + Math.sin(x * 0.03 + t * (0.7 + i * 0.12) + i * 1.9) * 5 + Math.sin(x * 0.08 - t * 0.5 + i) * 2.2;
+      if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  const sheen = g.createLinearGradient(0, 0, w, 0);
+  sheen.addColorStop(0, 'rgba(60,200,255,0)'); sheen.addColorStop(0.5 + Math.sin(t * 0.3) * 0.3, 'rgba(120,230,255,0.12)'); sheen.addColorStop(1, 'rgba(60,200,255,0)');
+  g.fillStyle = sheen; g.fillRect(0, 0, w, h);
+}
+function liveNebula(g, w, h, t) {
+  g.fillStyle = liveBg(g, w, h, 'nebula'); g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) {
+    const cx = w * (0.3 + 0.2 * i) + Math.sin(t * 0.2 + i) * 20;
+    const cy = h * (0.35 + 0.12 * i) + Math.cos(t * 0.17 + i) * 12;
+    const rad = w * (0.34 + 0.08 * i);
+    const rg = g.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    rg.addColorStop(0, i % 2 ? 'rgba(150,110,255,0.32)' : 'rgba(255,120,190,0.28)');
+    rg.addColorStop(1, 'rgba(20,20,60,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, w, h);
+  }
+  g.globalCompositeOperation = 'source-over';
+}
+function liveEmber(g, w, h, t) {
+  g.fillStyle = liveBg(g, w, h, 'ember'); g.fillRect(0, 0, w, h);
+  const glow = g.createRadialGradient(w * 0.5, h * 0.9, 4, w * 0.5, h * 0.9, h * 0.9);
+  glow.addColorStop(0, 'rgba(255,170,80,0.55)'); glow.addColorStop(1, 'rgba(255,80,20,0)');
+  g.fillStyle = glow; g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(255,190,110,0.8)';
+  for (let i = 0; i < 26; i++) {
+    const x = (i * 53.7 + Math.sin(t * 0.4 + i) * 14) % w;
+    const y = h - ((t * (10 + (i % 5) * 4) + i * 37) % (h * 1.1));
+    g.beginPath(); g.arc(x, y, 0.8 + (i % 3) * 0.5, 0, 6.283); g.fill();
+  }
+}
+function drawLiveFrame(t) {
+  if (glState) { drawGLFrame(t); return; }
+  if (!liveCtx) return;
+  const w = 320, h = 180;
+  if (liveScene === 'aurora') liveAurora(liveCtx, w, h, t);
+  else if (liveScene === 'silk') liveSilk(liveCtx, w, h, t);
+  else if (liveScene === 'dune') liveDune(liveCtx, w, h, t);
+  else if (liveScene === 'nebula') liveNebula(liveCtx, w, h, t);
+  else if (liveScene === 'ember') liveEmber(liveCtx, w, h, t);
+  else liveTide(liveCtx, w, h, t);
+}
+function liveTick(now) {
+  if (!liveScene || !HAS_DOM) { liveRaf = 0; return; }
+  if (document.hidden || !layerEl || layerEl.getAttribute('data-kind') !== 'scene') { liveRaf = 0; return; }
+  if (now - (liveTick.last || 0) >= LIVE_FRAME_MS) {
+    liveTick.last = now;
+    drawLiveFrame((now - liveT0) / 1000);
+  }
+  liveRaf = window.requestAnimationFrame(liveTick);
+}
+function startLiveLoop() {
+  if (liveRaf) return;
+  if (prefersReducedMotion()) { drawLiveFrame(0); return; }
+  if (!glState && !liveCtx) return;
+  liveT0 = performance.now();
+  liveTick.last = 0;
+  liveRaf = window.requestAnimationFrame(liveTick);
+}
+function stopLiveLoop() {
+  if (liveRaf) { window.cancelAnimationFrame(liveRaf); liveRaf = 0; }
+  liveScene = '';
+}
+function startLiveScene(sceneId) {
+  liveScene = sceneId;
+  disposeGL();
+  glState = null;
+  if (liveCanvas && liveCanvas.parentNode) {
+    const fresh = createLiveCanvas();
+    liveCanvas.parentNode.replaceChild(fresh, liveCanvas);
+    liveCanvas = fresh;
+  }
+  liveCtx = null;
+  if (liveCanvas) {
+    if (!prefersReducedMotion() && !document.hidden) glState = initGL(liveCanvas, sceneId);
+    if (glState) { startLiveLoop(); return; }
+    if (liveCanvas.getContext) liveCtx = liveCanvas.getContext('2d');
+    if (liveCtx) { liveCtx.setTransform(1, 0, 0, 1, 0, 0); liveCtx.clearRect(0, 0, 320, 180); }
+    if (prefersReducedMotion() || document.hidden) { drawLiveFrame(0); return; }
+  }
+  startLiveLoop();
+}
+function setImage(url, seq) {
+  if (!stageEl) return;
+  const div = document.createElement('div');
+  div.className = 'dws-media';
+  div.style.backgroundImage = 'url("' + escapeUrl(url) + '")';
+  stageEl.appendChild(div);
+  mediaEls.push(div);
+  const activate = function () {
+    if (seq !== mediaSeq) { try { div.remove(); } catch (err) {} return; }
+    div.classList.add('is-in');
+    setTimeout(function () {
+      for (let i = mediaEls.length - 1; i >= 0; i--) {
+        if (mediaEls[i] !== div) { try { mediaEls[i].remove(); } catch (err) {} mediaEls.splice(i, 1); }
+      }
+    }, 820);
+  };
+  if (window.requestAnimationFrame) window.requestAnimationFrame(activate); else activate();
 }
 
 function syncMedia(settings) {
@@ -1098,797 +1639,715 @@ function syncMedia(settings) {
   const layer = ensureLayer();
   if (!layer) return;
   const seq = (mediaSeq += 1);
-  const media = settings.media;
-
-  if (!media || media.kind === 'none') {
-    layer.removeAttribute('data-video');
-    layer.style.setProperty('--dws-bg-image', 'none');
-    stopVideo();
-    return;
-  }
-
-  const settle = function (url, mediaType) {
-    if (seq !== mediaSeq) return;
-    if (!url) {
-      layer.removeAttribute('data-video');
-      layer.style.setProperty('--dws-bg-image', 'none');
+  let kind = 'image', url = null, sceneId = '';
+  if (settings.source === 'scene') {
+    kind = 'scene'; sceneId = settings.sceneId || DEFAULT_SETTINGS.sceneId;
+  } else if (settings.source === 'url' && settings.url) {
+    kind = settings.urlMediaType === 'video' ? 'video' : 'image'; url = settings.url;
+  } else if (settings.source === 'library' && settings.mediaId) {
+    const item = settings.library.filter(function (x) { return x.id === settings.mediaId; })[0];
+    if (item) {
+      kind = item.mediaType;
+      mediaUrlFor(item, settings).then(function (resolved) {
+        if (seq !== mediaSeq) return;
+        settle(resolved, kind, settings, seq);
+      });
       return;
     }
-    if (mediaType === 'video') {
-      layer.style.setProperty('--dws-bg-image', 'none');
-      if (!videoEl) {
-        videoEl = document.createElement('video');
-        videoEl.muted = true;
-        videoEl.loop = true;
-        videoEl.autoplay = true;
-        videoEl.playsInline = true;
-        videoEl.setAttribute('playsinline', '');
-        videoEl.setAttribute('muted', '');
-        videoEl.setAttribute('aria-hidden', 'true');
-        layer.append(videoEl);
-        if (!visibilityHandler && typeof document.addEventListener === 'function') {
-          visibilityHandler = function () {
-            if (!videoEl) return;
-            const reduce =
-              typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            if (document.hidden || reduce) {
-              videoEl.pause();
-              return;
-            }
-            const p = videoEl.play();
-            if (p && typeof p.catch === 'function') p.catch(function () {});
-          };
-          document.addEventListener('visibilitychange', visibilityHandler);
-        }
-      }
-      if (videoEl.getAttribute('src') !== url) {
-        videoEl.setAttribute('src', url);
-        visibilityHandler();
-      }
-      layer.setAttribute('data-video', '');
-    } else {
-      layer.removeAttribute('data-video');
-      stopVideo();
-      layer.style.setProperty('--dws-bg-image', 'url("' + escapeUrl(url) + '")');
-    }
-  };
-
-  if (media.kind === 'url') {
-    settle(media.url, media.mediaType);
+  }
+  settle(url, kind, settings, seq, sceneId);
+}
+function settle(url, kind, settings, seq, sceneId) {
+  if (seq !== mediaSeq || !layerEl) return;
+  if (kind === 'scene') {
+    stopVideo();
+    clearMediaEls();
+    layerEl.setAttribute('data-kind', 'scene');
+    startLiveScene(sceneId || settings.sceneId || DEFAULT_SETTINGS.sceneId);
+    applyWallpaperVars(settings, { luminance: 0.3, accent: LIVE_ACCENTS[liveScene] || '120,150,255' });
     return;
   }
-
-  mediaUrlFor(settings).then(function (url) {
-    if (seq !== mediaSeq) return;
-    objectUrl = url;
-    objectKey = media.blobId;
-    settle(url, media.mediaType);
+  stopLiveLoop();
+  if (!url) {
+    layerEl.setAttribute('data-kind', 'image');
+    clearMediaEls();
+    applyWallpaperVars(settings, null);
+    return;
+  }
+  if (kind === 'video') {
+    clearMediaEls();
+    layerEl.setAttribute('data-kind', 'video');
+    if (videoEl.getAttribute('src') !== url) {
+      videoEl.setAttribute('src', url);
+      if (document.hidden || prefersReducedMotion()) videoEl.pause();
+      else { const p = videoEl.play(); if (p && p.catch) p.catch(function () {}); }
+    }
+    ensureVisibilityHandler();
+    applyWallpaperVars(settings, null);
+    return;
+  }
+  stopVideo();
+  layerEl.setAttribute('data-kind', 'image');
+  setImage(url, seq);
+  applyWallpaperVars(settings, null);
+  sampleImage(url).then(function (sample) {
+    if (seq === mediaSeq) applyWallpaperVars(settings, sample);
   });
 }
-
-function applyFit(settings) {
-  if (!HAS_DOM) return;
-  const layer = layerEl;
-  if (!layer) return;
-  if (settings.fit === 'contain') {
-    layer.style.setProperty('--dws-fit', 'contain');
-    layer.style.setProperty('--dws-repeat', 'no-repeat');
-  } else if (settings.fit === 'tile') {
-    layer.style.setProperty('--dws-fit', 'auto');
-    layer.style.setProperty('--dws-repeat', 'repeat');
-  } else {
-    layer.style.setProperty('--dws-fit', 'cover');
-    layer.style.setProperty('--dws-repeat', 'no-repeat');
+function stopTimers() {
+  if (slideTimer) { clearInterval(slideTimer); slideTimer = 0; }
+  if (tintTimer) { clearInterval(tintTimer); tintTimer = 0; }
+}
+function scheduleDynamic(settings) {
+  stopTimers();
+  if (!settings.enabled) return;
+  if (settings.slideshow.enabled && settings.library.length > 1) {
+    slideTimer = setInterval(function () {
+      const ctrl = controllerRef;
+      if (!ctrl || document.hidden) return;
+      const cur = ctrl.getSnapshot();
+      if (!cur.library.length) return;
+      ctrl.nextWallpaper();
+    }, clamp(settings.slideshow.intervalMin, 1, 60) * 60000);
+  }
+  if (settings.timeTint) {
+    const tick = function () {
+      const ctrl = controllerRef;
+      if (!ctrl) return;
+      const cur = ctrl.getSnapshot();
+      if (cur.timeTint && HAS_DOM && document.body) document.body.style.setProperty('--dws-tint', TINTS[timePhase()] || 'transparent');
+    };
+    tick();
+    tintTimer = setInterval(tick, 60000);
   }
 }
-
-function applyAll(settings) {
+function applyAll(settings, themeService, controller) {
   if (!HAS_DOM) return;
+  controllerRef = controller || controllerRef;
   ensureBaseStyle();
-  if (!settings.enabled) {
-    teardown();
-    return;
-  }
-  const layer = ensureLayer();
-  if (!layer) return;
-  document.documentElement.setAttribute('data-dws-active', '');
-  writeTokens(settings);
+  const root = document.documentElement;
+  if (!settings.enabled) { teardown(); return; }
+  ensureLayer();
+  root.setAttribute('data-dws-active', '');
+  applyThemeLayer(settings, themeService);
   startForegroundCompat();
-  startGlassButtons();
-  applyWallpaperVars(settings);
   applyFit(settings);
   syncMedia(settings);
+  scheduleLayerMount();
+  scheduleDynamic(settings);
 }
-
-function applyWallpaperVars(settings) {
-  if (!HAS_DOM || !document.body) return;
-  const body = document.body;
-  body.style.setProperty('--dws-wall-opacity', String(clamp(settings.wallOpacity, 0, 100) / 100));
-  body.style.setProperty('--dws-blur', clamp(settings.blurPx, 0, 40) + 'px');
-  body.style.setProperty('--dws-ui-blur', clamp(settings.uiBlurPx, 0, 40) + 'px');
-  body.style.setProperty('--dws-scrim', String(clamp(settings.scrim, 0, 100) / 100));
-  body.style.setProperty('--dws-base-color', baseColor);
-}
-
-function applyPatch(previous, next) {
+function applyPatch(settings, themeService, controller) {
   if (!HAS_DOM) return;
-  if (!next.enabled) {
-    teardown();
-    return;
-  }
-  if (!previous || !previous.enabled || !layerEl || !document.documentElement.hasAttribute('data-dws-active')) {
-    applyAll(next);
-    return;
-  }
-  const effectKeys = ['wallOpacity', 'blurPx', 'uiBlurPx', 'scrim'];
-  const tokenKeys = ['baseAlpha', 'surfaceAlpha', 'inputAlpha', 'menuAlpha'];
-  const tokenChanged = tokenKeys.some(function (key) {
-    return previous[key] !== next[key];
-  });
-  if (tokenChanged) {
-    writeTokens(next);
-    startForegroundCompat();
-  }
-  if (
-    tokenChanged ||
-    effectKeys.some(function (key) {
-      return previous[key] !== next[key];
-    })
-  ) {
-    applyWallpaperVars(next);
-  }
-  if (previous.fit !== next.fit) applyFit(next);
-  if (previous.media !== next.media) syncMedia(next);
+  controllerRef = controller || controllerRef;
+  ensureBaseStyle();
+  if (!settings.enabled) { teardown(); return; }
+  const root = document.documentElement;
+  if (!layerEl || !root.hasAttribute('data-dws-active')) { applyAll(settings, themeService, controllerRef); return; }
+  applyThemeLayer(settings, themeService);
+  scheduleForegroundScan();
+  applyFit(settings);
+  syncMedia(settings);
+  scheduleLayerMount();
+  scheduleDynamic(settings);
 }
-
 function teardown() {
   if (!HAS_DOM) return;
+  for (let i = 0; i < mountTimers.length; i++) clearTimeout(mountTimers[i]);
+  mountTimers = [];
   stopForegroundCompat();
-  stopGlassButtons();
+  disposeThemeLayer();
+  stopTimers();
   stopVideo();
-  if (visibilityHandler && typeof document.removeEventListener === 'function') {
-    document.removeEventListener('visibilitychange', visibilityHandler);
-  }
+  stopLiveLoop();
+  disposeGL();
+  if (visibilityHandler && document.removeEventListener) document.removeEventListener('visibilitychange', visibilityHandler);
   visibilityHandler = null;
+  if (parallaxHandler && typeof window !== 'undefined') window.removeEventListener('pointermove', parallaxHandler);
+  parallaxHandler = null;
+  clearMediaEls();
   revokeAll();
-  const prev = layerEl;
-  layerEl = null;
   mediaSeq += 1;
-  if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
-  const tokens = document.getElementById(TOKENS_STYLE_ID);
-  if (tokens) tokens.remove();
+  if (layerEl && layerEl.parentNode) layerEl.parentNode.removeChild(layerEl);
+  purgeLayers(null);
+  layerEl = null; stageEl = null; videoEl = null; liveCanvas = null; liveCtx = null;
   document.documentElement.removeAttribute('data-dws-active');
+  document.documentElement.removeAttribute('data-dws-glass');
   const body = document.body;
   if (body) {
-    body.style.removeProperty('--dws-wall-opacity');
-    body.style.removeProperty('--dws-blur');
-    body.style.removeProperty('--dws-ui-blur');
-    body.style.removeProperty('--dws-scrim');
-    body.style.removeProperty('--dws-base-color');
+    ['--dws-wall-opacity', '--dws-blur', '--dws-scrim', '--dws-base-color', '--dws-glow', '--dws-vignette', '--dws-grain', '--dws-accent', '--dws-tint', '--dws-glass-blur', '--dws-grade'].forEach(function (k) { body.style.removeProperty(k); });
   }
 }
 
+/* Studio UI: grouped glass cards, tabbed workspace, live scenes, library, progress fields. */
 
-/* ======================================================================
- * 状态仓库 + 控制器
- * ==================================================================== */
-
-function createStore(initial) {
-  let snap = Object.freeze(initial);
-  const listeners = new Set();
-  return {
-    get: function () {
-      return snap;
-    },
-    set: function (next) {
-      snap = Object.freeze(next);
-      listeners.forEach(function (fn) {
-        try {
-          fn();
-        } catch (err) {
-          /* ignore */
-        }
-      });
-    },
-    subscribe: function (fn) {
-      listeners.add(fn);
-      return function () {
-        listeners.delete(fn);
-      };
-    },
-  };
+function StudioGlyph(props) {
+  const size = (props && props.size) || 18;
+  return h('svg', { width: size, height: size, viewBox: '0 0 36 36', fill: 'none', 'aria-hidden': 'true' },
+    h('rect', { x: 4, y: 5, width: 28, height: 26, rx: 7, stroke: 'currentColor', 'stroke-width': 2 }),
+    h('circle', { cx: 12.5, cy: 13, r: 3, fill: 'currentColor' }),
+    h('path', { d: 'M6 26l7.5-7.5 4.5 4.5 5-5 7 7.5', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+  );
 }
 
-function createController(store, opts) {
-  const options = opts || {};
-  const saveStore = createStore({ ok: true, at: 0 });
-  let uploadSeq = 0;
-  const markSave = function (ok) {
-    saveStore.set({ ok: ok === true, at: Date.now() });
+/* Shared pointer/keyboard bar used by ProgressField. */
+function DragBar(props) {
+  const min = typeof props.min === 'number' ? props.min : 0;
+  const max = typeof props.max === 'number' ? props.max : 100;
+  const step = props.step || 1;
+  const value = clamp(num(props.value, min), min, max);
+  const trackRef = React.useRef(null);
+  const draggingRef = React.useRef(false);
+  const latestRef = React.useRef(value);
+  latestRef.current = value;
+
+  const snap = function (v) {
+    const n = Math.round(clamp(num(v, min), min, max) / step) * step;
+    return clamp(n, min, max);
   };
-  const commit = function (next) {
-    const normalized = normSettings(next);
-    const previous = store.get();
-    store.set(normalized);
-    markSave(saveSettings(normalized));
-    try {
-      applyPatch(previous, normalized);
-    } catch (err) {
-      if (options.warn) options.warn('[dsh-wallpaper-studio] apply failed', err);
+  const apply = function (v) {
+    const next = snap(v);
+    const prev = latestRef.current;
+    latestRef.current = next;
+    if (next !== prev && props.onChange) props.onChange(next);
+  };
+  const seek = function (clientX) {
+    const el = trackRef.current;
+    if (!el || typeof el.getBoundingClientRect !== 'function') return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width) return;
+    apply(min + (clamp((num(clientX, rect.left) - rect.left) / rect.width, 0, 1)) * (max - min));
+  };
+  const onDown = function (e) {
+    draggingRef.current = true;
+    if (e && e.currentTarget && e.currentTarget.setPointerCapture && e.pointerId !== undefined) {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
     }
-    /* 切走某个上传壁纸时把它从 IndexedDB 里清掉，避免素材越积越多 */
-    if (
-      previous &&
-      previous.media &&
-      previous.media.kind === 'upload' &&
-      previous.media.blobId &&
-      !(normalized.media.kind === 'upload' && normalized.media.blobId === previous.media.blobId)
-    ) {
-      revokeOne(previous.media.blobId);
-      idbDelete(previous.media.blobId);
-    }
-    return normalized;
+    seek(e && e.clientX);
+  };
+  const onMove = function (e) { if (draggingRef.current) seek(e && e.clientX); };
+  const endDrag = function () { draggingRef.current = false; };
+  const onKey = function (e) {
+    const key = e && e.key;
+    if (key === 'ArrowLeft' || key === 'ArrowDown') { e.preventDefault(); apply(latestRef.current - step); }
+    else if (key === 'ArrowRight' || key === 'ArrowUp') { e.preventDefault(); apply(latestRef.current + step); }
+    else if (key === 'PageDown') { e.preventDefault(); apply(latestRef.current - step * 5); }
+    else if (key === 'PageUp') { e.preventDefault(); apply(latestRef.current + step * 5); }
+    else if (key === 'Home') { e.preventDefault(); apply(min); }
+    else if (key === 'End') { e.preventDefault(); apply(max); }
   };
 
-  return {
-    getSnapshot: store.get,
-    subscribe: store.subscribe,
-    saveState: {
-      getSnapshot: saveStore.get,
-      subscribe: saveStore.subscribe,
-    },
-    save: function () {
-      const ok = saveSettings(store.get());
-      markSave(ok);
-      return ok;
-    },
-    patch: function (patch) {
-      const current = store.get();
-      const next = Object.assign({}, current, patch);
-      return commit(next);
-    },
-    setMedia: function (media) {
-      return this.patch({ media: media });
-    },
-    upload: function (file) {
-      const self = this;
-      if (!file) return Promise.resolve({ ok: false, reason: 'emptyFile' });
-      const mediaType = fileKind(file);
-      if (!mediaType) return Promise.resolve({ ok: false, reason: 'unsupportedType' });
-      const size = num(file.size, 0);
-      if (size <= 0) return Promise.resolve({ ok: false, reason: 'emptyFile' });
-      if (size > (mediaType === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) {
-        return Promise.resolve({ ok: false, reason: 'fileTooLarge' });
-      }
-      const token = ++uploadSeq;
-      const blobId = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-      return idbPut(blobId, file)
-        .then(function () {
-          if (token !== uploadSeq) {
-            idbDelete(blobId);
-            return { ok: false, reason: 'superseded' };
-          }
-          self.setMedia({
-            kind: 'upload',
-            blobId: blobId,
-            mediaType: mediaType,
-            name: file.name || '',
-            size: size,
-            mime: String(file.type || ''),
-          });
-          return { ok: true };
-        })
-        .catch(function (err) {
-          if (options.warn) options.warn('[dsh-wallpaper-studio] storing wallpaper failed', err);
-          return { ok: false, reason: 'storageFailed' };
-        });
-    },
-    clearMedia: function () {
-      const current = store.get();
-      if (current.media && current.media.kind === 'upload' && current.media.blobId) {
-        revokeOne(current.media.blobId);
-        idbDelete(current.media.blobId);
-      }
-      return this.patch({ media: { kind: 'none' } });
-    },
-    reset: function () {
-      return commit(Object.assign({}, DEFAULT_SETTINGS));
-    },
-  };
+  const pct = max === min ? 0 : ((value - min) / (max - min)) * 100;
+  return h('div', {
+    className: props.className || 'dws-prog__track',
+    ref: trackRef,
+    role: 'slider',
+    tabIndex: 0,
+    'aria-label': props.label,
+    'aria-valuemin': min,
+    'aria-valuemax': max,
+    'aria-valuenow': value,
+    'aria-valuetext': value + (props.unit || '%'),
+    onPointerDown: onDown,
+    onPointerMove: onMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    onKeyDown: onKey,
+  },
+    h('span', { className: props.fillClass || 'dws-prog__fill', style: { width: pct + '%' } }),
+    h('span', { className: props.thumbClass || 'dws-prog__thumb', style: { left: pct + '%' } })
+  );
 }
 
-
-/* ======================================================================
- * 界面：设置卡片
- * ==================================================================== */
-
-/* 进度条控件：标签 + 可直接输入的数字框 + 一条进度条。
- *
- * 三条通路都写同一份设置、都即时生效：
- *  - 输入框：边打字边应用（打到一半的 "1" 也会立刻把进度挪到 1），失焦后回填规范值；
- *  - 进度条：点任意位置、按住拖动都能改；
- *  - 轨道获得焦点后：方向键 ±step，Home / End 到两端。
- *
- * 输入框保存的是「草稿字符串」而不是数值，否则输入 "12" 的中途会被
- * clamp 回写覆盖成 "1" → "2"，光标位置就跳了。
- */
 function ProgressField(props) {
   const min = typeof props.min === 'number' ? props.min : 0;
   const max = typeof props.max === 'number' ? props.max : 100;
   const step = props.step || 1;
   const unit = props.unit === undefined ? '%' : props.unit;
   const value = clamp(num(props.value, min), min, max);
-
-  const [draft, setDraft] = React.useState(String(value));
+  const [draft, setDraft] = React.useState(null);
   const [editing, setEditing] = React.useState(false);
-  const trackRef = React.useRef(null);
-  const draggingRef = React.useRef(false);
-  /* 事件处理函数闭包里的 props.value 是「上次渲染时」的值。连按方向键、或者
-     拖动时宿主还没重渲染，用它算下一步就会从旧值出发（48 → 49 → 49）。
-     这里始终记一份最新的值，处理函数一律读它。 */
-  const latestRef = React.useRef(value);
-  latestRef.current = value;
-
-  /* 外部改值（恢复默认、拖进度条）时同步输入框；正在打字时不打断用户。 */
-  React.useEffect(
-    function () {
-      if (!editing) setDraft(String(value));
-    },
-    [value, editing]
-  );
+  const shown = editing && draft !== null ? draft : String(value);
 
   const snap = function (v) {
     const n = Math.round(clamp(num(v, min), min, max) / step) * step;
     return clamp(n, min, max);
   };
-
-  const apply = function (v) {
-    const next = snap(v);
-    const prev = latestRef.current;
-    latestRef.current = next;
-    if (next !== prev) props.onChange(next);
-    return next;
-  };
-
-  /* 指针位置 → 0..1 的比例 */
-  const ratioAt = function (clientX) {
-    const el = trackRef.current;
-    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-    const rect = el.getBoundingClientRect();
-    const width = rect && rect.width;
-    if (!width) return null;
-    const x = (typeof clientX === 'number' ? clientX : rect.left) - rect.left;
-    return clamp(x / width, 0, 1);
-  };
-
-  const seekTo = function (clientX) {
-    const ratio = ratioAt(clientX);
-    if (ratio === null) return;
-    apply(min + ratio * (max - min));
-  };
-
-  const onTrackDown = function (e) {
-    draggingRef.current = true;
-    if (e && e.currentTarget && typeof e.currentTarget.setPointerCapture === 'function' && e.pointerId !== undefined) {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch (err) {
-        /* 捕获失败不影响点按，仍旧按坐标算 */
-      }
-    }
-    seekTo(e && e.clientX);
-  };
-
-  const onTrackMove = function (e) {
-    if (!draggingRef.current) return;
-    seekTo(e && e.clientX);
-  };
-
-  const endDrag = function () {
-    draggingRef.current = false;
-  };
-
-  const onTrackKey = function (e) {
-    const key = e && e.key;
-    /* 一律从 latestRef 出发，别用闭包里的 value：连按时它还是上一帧的旧值 */
-    if (key === 'ArrowLeft' || key === 'ArrowDown') {
-      e.preventDefault();
-      apply(latestRef.current - step);
-    } else if (key === 'ArrowRight' || key === 'ArrowUp') {
-      e.preventDefault();
-      apply(latestRef.current + step);
-    } else if (key === 'Home') {
-      e.preventDefault();
-      apply(min);
-    } else if (key === 'End') {
-      e.preventDefault();
-      apply(max);
-    }
-  };
-
-  const pct = max === min ? 0 : ((value - min) / (max - min)) * 100;
-
-  return h(
-    'div',
-    { className: 'dws-prog' },
-    h(
-      'div',
-      { className: 'dws-prog__top' },
+  return h('div', { className: 'dws-prog' },
+    h('div', { className: 'dws-prog__top' },
       h('span', { className: 'dws-prog__label', title: props.label }, props.label),
-      h(
-        'span',
-        { className: 'dws-prog__box' },
+      h('span', { className: 'dws-prog__box' },
         h('input', {
           className: 'dws-prog__input',
-          type: 'number',
-          inputMode: 'numeric',
-          min: min,
-          max: max,
-          step: step,
-          value: draft,
+          type: 'number', inputMode: 'numeric',
+          min: min, max: max, step: step,
+          value: shown,
           'aria-label': props.label,
-          onFocus: function () {
-            setEditing(true);
-          },
+          onFocus: function () { setDraft(String(value)); setEditing(true); },
           onBlur: function () {
             setEditing(false);
-            /* 失焦时把 「空 / 非法 / 越界」 的草稿收成规范值 */
-            const parsed = snap(draft === '' ? min : draft);
-            setDraft(String(parsed));
-            if (parsed !== value) props.onChange(parsed);
+            const parsed = snap(shown === '' ? min : shown);
+            setDraft(null);
+            if (parsed !== value && props.onChange) props.onChange(parsed);
           },
           onChange: function (e) {
             const raw = e.target.value;
             setDraft(raw);
-            if (raw === '') return;
-            if (!Number.isFinite(Number(raw))) return;
-            apply(raw);
+            if (raw === '' || !Number.isFinite(Number(raw))) return;
+            const next = snap(raw);
+            if (next !== value && props.onChange) props.onChange(next);
           },
         }),
         h('span', { className: 'dws-prog__unit' }, unit)
       )
     ),
-    h(
-      'div',
-      {
-        className: 'dws-prog__track',
-        ref: trackRef,
-        role: 'slider',
-        tabIndex: 0,
-        'aria-label': props.label,
-        'aria-valuemin': min,
-        'aria-valuemax': max,
-        'aria-valuenow': value,
-        'aria-valuetext': value + unit,
-        onPointerDown: onTrackDown,
-        onPointerMove: onTrackMove,
-        onPointerUp: endDrag,
-        onPointerCancel: endDrag,
-        onPointerLeave: endDrag,
-        onKeyDown: onTrackKey,
-      },
-      h('span', { className: 'dws-prog__fill', style: { width: pct + '%' } }),
-      h('span', { className: 'dws-prog__thumb', style: { left: pct + '%' } })
-    ),
-    h(
-      'div',
-      { className: 'dws-prog__foot' },
+    h(DragBar, { label: props.label, value: value, min: min, max: max, step: step, unit: unit, onChange: props.onChange }),
+    h('div', { className: 'dws-prog__foot' },
       h('span', null, min + unit),
+      props.defaultValue !== undefined
+        ? h('button', {
+            type: 'button', className: 'dws-prog__reset', title: 'Reset',
+            onClick: function () { if (props.onChange) props.onChange(props.defaultValue); },
+          }, String(props.defaultValue) + unit)
+        : null,
       h('span', null, max + unit)
     )
   );
 }
 
-/* 只在自动保存失败时说一句：正常情况下这里什么都不渲染，避免界面上堆状态文案。 */
+function Switch(props) {
+  return h('button', {
+    type: 'button',
+    className: 'dws-switch' + (props.checked ? ' is-on' : ''),
+    role: 'switch',
+    'aria-checked': props.checked ? 'true' : 'false',
+    'aria-label': props.label,
+    title: props.label,
+    onClick: function () { if (props.onChange) props.onChange(!props.checked); },
+  }, h('span', { className: 'dws-switch__knob' }));
+}
+
+function Segmented(props) {
+  return h('div', { className: 'dws-segment', role: 'radiogroup', 'aria-label': props.label },
+    props.items.map(function (item) {
+      const active = item.value === props.value;
+      return h('button', {
+        type: 'button', key: item.value,
+        className: 'dws-segment__item' + (active ? ' is-active' : ''),
+        role: 'radio', 'aria-checked': active ? 'true' : 'false',
+        onClick: function () { if (!active) props.onChange(item.value); },
+      }, item.label);
+    })
+  );
+}
+
+function ToggleRow(props) {
+  return h('div', { className: 'dws-field' },
+    h('div', { className: 'dws-field__text' },
+      h('span', { className: 'dws-field__label' }, props.label),
+      props.desc ? h('span', { className: 'dws-note' }, props.desc) : null
+    ),
+    h(Switch, { checked: props.checked, label: props.label, onChange: props.onChange })
+  );
+}
+
 function SaveStatus(props) {
-  const t = props.t;
-  const controller = props.controller;
-  const save = React.useSyncExternalStore(controller.saveState.subscribe, controller.saveState.getSnapshot);
-  if (save && save.ok === false) {
-    return h('span', { className: 'dws-note dws-note--warn' }, t('saveFailedDetail'));
-  }
+  const save = React.useSyncExternalStore(props.controller.saveState.subscribe, props.controller.saveState.getSnapshot);
+  if (save && save.ok === false) return h('span', { className: 'dws-note dws-note--warn' }, props.t('saveFailedDetail'));
   return null;
 }
 
-/* 当前壁纸的实时缩略图：上传素材复用底层 objectURL；URL 素材先预检图片，
-   视频由 video 元素的 loadeddata / error 事件回写状态。 */
+/* Tiny deterministic canvas preview of a live scene for the hero. */
+function LiveThumb(props) {
+  const ref = React.useRef(null);
+  React.useEffect(function () {
+    const c = ref.current;
+    if (!c || !c.getContext) return undefined;
+    const g = c.getContext('2d');
+    if (!g) return undefined;
+    const still = props.still || prefersReducedMotion() || document.hidden;
+    let raf = 0;
+    let stopped = false;
+    const draw = function (now) {
+      if (stopped) return;
+      const t = (now || 0) / 1000;
+      if (props.id === 'aurora') liveAurora(g, 160, 90, t);
+      else if (props.id === 'silk') liveSilk(g, 160, 90, t);
+      else if (props.id === 'dune') liveDune(g, 160, 90, t);
+      else if (props.id === 'nebula') liveNebula(g, 160, 90, t);
+      else if (props.id === 'ember') liveEmber(g, 160, 90, t);
+      else liveTide(g, 160, 90, t);
+      if (!still) raf = window.requestAnimationFrame(draw);
+    };
+    draw(0);
+    return function () { stopped = true; if (raf) window.cancelAnimationFrame(raf); };
+  }, [props.id, props.still]);
+  return h('canvas', { ref: ref, width: 160, height: 90, className: props.className, 'aria-hidden': 'true' });
+}
+
+function currentMediaInfo(state) {
+  const item = state.library.filter(function (x) { return x.id === state.mediaId; })[0] || null;
+  if (state.source === 'scene') {
+    const scene = LIVE_SCENES.filter(function (s) { return s.id === state.sceneId; })[0] || LIVE_SCENES[0];
+    return { kind: 'scene', scene: scene, item: null, label: scene.label };
+  }
+  if (state.source === 'url') return { kind: state.urlMediaType, scene: null, item: null, label: state.url };
+  if (item) return { kind: item.mediaType, scene: null, item: item, label: item.name || formatBytes(item.size) };
+  return { kind: 'none', scene: null, item: null, label: '' };
+}
+
 function WallpaperPreview(props) {
+  const state = props.state;
   const t = props.t;
-  const media = props.media || { kind: 'none' };
-  const kind = media.kind;
-  const blobId = media.blobId || '';
-  const mediaUrl = kind === 'url' ? String(media.url || '') : '';
-  const isVideo = media.mediaType === 'video';
   const [src, setSrc] = React.useState('');
-  const [status, setStatus] = React.useState('ready');
+  const info = currentMediaInfo(state);
+  React.useEffect(function () {
+    let alive = true;
+    if (state.source === 'library' && state.mediaId && info.item) {
+      mediaUrlFor(info.item, state).then(function (url) { if (alive) setSrc(url || ''); });
+    } else if (state.source === 'url') {
+      setSrc(state.url || '');
+    } else setSrc('');
+    return function () { alive = false; };
+  }, [state.source, state.mediaId, state.url, state.library]);
 
-  React.useEffect(
-    function () {
-      let alive = true;
-      if (kind === 'none') {
-        setSrc('');
-        setStatus('ready');
-        return function () {
-          alive = false;
-        };
-      }
-      setStatus('loading');
-      if (kind === 'url') {
-        setSrc(mediaUrl);
-        if (!isVideo && typeof Image !== 'undefined') {
-          const img = new Image();
-          img.onload = function () {
-            if (alive) setStatus('ready');
-          };
-          img.onerror = function () {
-            if (alive) setStatus('error');
-          };
-          img.src = mediaUrl;
-        } else if (!isVideo) {
-          setStatus('ready');
-        }
-        return function () {
-          alive = false;
-        };
-      }
-      if (kind !== 'upload') {
-        setSrc('');
-        setStatus('ready');
-        return function () {
-          alive = false;
-        };
-      }
-      mediaUrlFor(props.settings).then(function (url) {
-        if (!alive) return;
-        if (!url) {
-          setSrc('');
-          setStatus('missing');
-          return;
-        }
-        setSrc(url);
-        if (!isVideo && typeof Image !== 'undefined') {
-          const img = new Image();
-          img.onload = function () {
-            if (alive) setStatus('ready');
-          };
-          img.onerror = function () {
-            if (alive) setStatus('error');
-          };
-          img.src = url;
-        } else {
-          setStatus(isVideo ? 'loading' : 'ready');
-        }
-      });
-      return function () {
-        alive = false;
-      };
-    },
-    [kind, blobId, mediaUrl, isVideo]
-  );
+  let media = null;
+  if (info.kind === 'scene' && info.scene) media = h(LiveThumb, { id: info.scene.id, className: 'dws-hero__live', still: false });
+  else if (src && info.kind === 'video') media = h('video', { className: 'dws-hero__media', src: src, muted: true, loop: true, autoPlay: true, playsInline: true });
+  else if (src) media = h('img', { className: 'dws-hero__media', src: src, alt: '' });
 
-  const tag = h(
-    'div',
-    { className: 'dws-preview__tag' },
-    kind === 'upload'
-      ? isVideo
-        ? t('uploadVideo')
-        : t('uploadImage')
-      : kind === 'url'
-      ? 'URL'
-      : t('none')
-  );
-
-  if (kind === 'none') {
-    return h('div', { className: 'dws-preview' }, h('span', { className: 'dws-preview__none' }, t('none')));
-  }
-  if (status === 'error') {
-    return h('div', { className: 'dws-preview' }, h('span', { className: 'dws-preview__none' }, t('loadFailed')));
-  }
-  if (status === 'missing') {
-    return h('div', { className: 'dws-preview' }, h('span', { className: 'dws-preview__none' }, t('fileMissing')));
-  }
-  if (!src) {
-    return h('div', { className: 'dws-preview' }, h('span', { className: 'dws-preview__none' }, t('loading')));
-  }
-  if (isVideo) {
-    return h(
-      'div',
-      { className: 'dws-preview' },
-      h('video', {
-        className: 'dws-preview__media',
-        src: src,
-        muted: true,
-        loop: true,
-        autoPlay: true,
-        playsInline: true,
-        'aria-hidden': 'true',
-        onLoadedData: function () {
-          setStatus('ready');
-        },
-        onError: function () {
-          setStatus('error');
-        },
-      }),
-      tag
-    );
-  }
-  return h(
-    'div',
-    { className: 'dws-preview' },
-    h('div', { className: 'dws-preview__media', style: { backgroundImage: 'url("' + escapeUrl(src) + '")' } }),
-    tag
+  return h('div', { className: 'dws-hero__preview' },
+    media || h('span', { className: 'dws-hero__empty' }, t('none')),
+    h('span', { className: 'dws-hero__badge' }, info.label || t('none')),
+    h('span', { className: 'dws-hero__kind' }, t('kind' + info.kind.charAt(0).toUpperCase() + info.kind.slice(1)))
   );
 }
 
-/* 错误边界：设置卡片里任何一段子树抛错都不该让整张卡片从宿主页面上
- * 消失（React 里子树抛错会连父树一起卸载）。 */
-class Boundary extends React.Component {
-  constructor(props) {
-    super(props);
-    this.state = { error: null };
-  }
-
-  static getDerivedStateFromError(error) {
-    return { error: error };
-  }
-
-  componentDidCatch(error) {
-    if (typeof console !== 'undefined') {
-      console.warn('[dsh-wallpaper-studio] section failed', error);
-    }
-  }
-
-  render() {
-    if (this.state.error) {
-      return h(
-        'div',
-        { className: 'dws-note dws-note--warn' },
-        (this.props.label || 'section') + ': ' + String(this.state.error && this.state.error.message)
-      );
-    }
-    return this.props.children;
-  }
-}
-
-/* 壁纸图标：圆角画框 + 山脊 + 太阳。侧栏入口、卡片按钮、面板标题共用。 */
-function StudioGlyph(props) {
-  const size = props.size || 18;
-  return h(
-    'svg',
-    {
-      width: size,
-      height: size,
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      'aria-hidden': 'true',
-      focusable: 'false',
-    },
-    h('rect', {
-      x: 3.6,
-      y: 4.6,
-      width: 16.8,
-      height: 14.8,
-      rx: 3,
-      stroke: 'currentColor',
-      strokeWidth: 1.6,
-    }),
-    h('circle', { cx: 8.9, cy: 9.7, r: 1.55, fill: 'currentColor' }),
-    h('path', {
-      d: 'M4.8 17.5l3.8-4.2a1.3 1.3 0 0 1 1.9 0l2.3 2.6 1.5-1.6a1.3 1.3 0 0 1 1.9 0l3.7 3.8',
-      stroke: 'currentColor',
-      strokeWidth: 1.6,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-    })
-  );
-}
-
-function FitControl(props) {
+function HeroCard(props) {
   const t = props.t;
   const state = props.state;
   const patch = props.patch;
-  const items = [
-    { id: 'cover', label: t('fitCover') },
-    { id: 'contain', label: t('fitContain') },
-    { id: 'tile', label: t('fitTile') },
-  ];
-  return h(
-    'div',
-    { className: 'dws-segment', role: 'radiogroup', 'aria-label': t('fit') },
-    items.map(function (item) {
-      const active = state.fit === item.id;
-      return h(
-        'button',
-        {
-          type: 'button',
-          key: item.id,
-          className: 'dws-segment__item' + (active ? ' is-active' : ''),
-          role: 'radio',
-          'aria-checked': active ? 'true' : 'false',
-          onClick: function () {
-            if (!active) patch({ fit: item.id });
-          },
-        },
-        item.label
-      );
-    })
+  const info = currentMediaInfo(state);
+  const meta = info.kind === 'scene' ? t('liveMeta')
+    : info.kind === 'url' ? t('urlMeta')
+    : info.item ? (info.item.mediaType === 'video' ? t('kindVideo') : t('kindImage')) + ' · ' + formatBytes(info.item.size) : '';
+  return h('div', { className: 'dws-card' },
+    h('div', { className: 'dws-cardHead' },
+      h('span', { className: 'dws-cardMark' }, h(StudioGlyph, { size: 22 })),
+      h('div', { className: 'dws-cardTitles' },
+        h('div', { className: 'dws-cardTitle' }, t('title')),
+        h('div', { className: 'dws-cardSub' }, t('subtitle'))
+      ),
+      h('div', { className: 'dws-cardHead__right' },
+        h(Switch, { checked: state.enabled, label: t('enabled'), onChange: function (v) { patch({ enabled: v }); } })
+      )
+    ),
+    h('div', { className: 'dws-cardBody' },
+      !state.enabled ? h('div', { className: 'dws-banner' },
+        h('span', { className: 'dws-note' }, t('offHint')),
+        h('button', { type: 'button', className: 'dws-btn dws-btn--primary', onClick: function () { patch({ enabled: true }); } }, t('turnOn'))
+      ) : null,
+      h('div', { className: 'dws-hero' },
+        h(WallpaperPreview, { state: state, t: t }),
+        h('div', { className: 'dws-hero__side' },
+          h('div', { className: 'dws-hero__name', title: info.label }, info.label || t('none')),
+          h('div', { className: 'dws-hero__meta' }, meta),
+          h('div', { className: 'dws-scenes', role: 'group', 'aria-label': t('scenePresets') },
+            SCENES.map(function (scene) {
+              const active = sceneMatches(state, scene);
+              return h('button', {
+                type: 'button', key: scene.id,
+                className: 'dws-scene' + (active ? ' is-active' : ''),
+                'aria-pressed': active ? 'true' : 'false',
+                onClick: function () { patch(Object.assign({ grade: 'none' }, scene.values)); },
+              }, t(scene.label));
+            })
+          )
+        )
+      )
+    )
   );
 }
 
-function ScenePresets(props) {
+function LibraryCard(props) {
+  const t = props.t;
+  const state = props.state;
+  const controller = props.controller;
+  const patch = props.patch;
+  const [url, setUrl] = React.useState('');
+  const [tick, setTick] = React.useState(0);
+  const [busy, setBusy] = React.useState(false);
+  const [over, setOver] = React.useState(false);
+  const [flash, setFlash] = React.useState(null);
+  const flashTimer = React.useRef(null);
+  const flashMsg = function (msg, bad) {
+    setFlash({ text: msg, bad: bad === true });
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(function () { setFlash(null); }, 2600);
+  };
+  React.useEffect(function () { return function () { if (flashTimer.current) clearTimeout(flashTimer.current); }; }, []);
+
+  const pick = function (accept, multiple) {
+    return new Promise(function (resolve) {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = accept; if (multiple) input.multiple = true;
+      input.onchange = function () { resolve(Array.prototype.slice.call(input.files || [])); };
+      input.click();
+    });
+  };
+  const runUpload = function (files) {
+    if (!files || !files.length) return;
+    setBusy(true);
+    controller.uploadMany(files).then(function (result) {
+      setBusy(false);
+      if (!result || result.ok) return;
+      const map = { fileTooLarge: 'fileTooLarge', unsupportedType: 'unsupportedType', emptyFile: 'emptyFile', storageFailed: 'storageFailed' };
+      flashMsg(t(map[result.reason] || 'uploadFailed'), true);
+    });
+  };
+  const upload = function (accept, multiple) {
+    pick(accept, multiple).then(runUpload);
+  };
+  React.useEffect(function () {
+    let alive = true;
+    state.library.forEach(function (item) {
+      if (!mediaCache[item.id]) mediaUrlFor(item, state).then(function () { if (alive) setTick(function (n) { return n + 1; }); });
+    });
+    return function () { alive = false; };
+  }, [state.library]);
+
+  const onDrop = function (e) {
+    e.preventDefault();
+    setOver(false);
+    const files = e.dataTransfer && e.dataTransfer.files ? Array.prototype.slice.call(e.dataTransfer.files) : [];
+    runUpload(files);
+  };
+  const addUrl = function () {
+    const r = controller.addUrl(url);
+    if (!r.ok) flashMsg(t(r.reason), true); else setUrl('');
+  };
+  const libSrc = function (id) { return mediaCache[id] || ''; };
+
+  return h('div', { className: 'dws-card' },
+    h('div', { className: 'dws-cardHead' },
+      h('div', { className: 'dws-cardTitles' },
+        h('div', { className: 'dws-cardTitle' }, t('secLibrary')),
+        h('div', { className: 'dws-cardSub' }, state.library.length + ' · ' + (busy ? t('loading') : t('uploadHint')))
+      )
+    ),
+    h('div', { className: 'dws-cardBody' },
+      h('div', { className: 'dws-tiles', role: 'group', 'aria-label': t('secLive') },
+        LIVE_SCENES.map(function (scene) {
+          const active = state.source === 'scene' && state.sceneId === scene.id;
+          return h('button', {
+            type: 'button', key: scene.id,
+            className: 'dws-tile' + (active ? ' is-active' : ''),
+            'aria-pressed': active ? 'true' : 'false',
+            onClick: function () { controller.selectScene(scene.id); },
+          },
+            h('span', { className: 'dws-tile__swatch', style: { background: scene.swatch } }),
+            h('span', { className: 'dws-tile__name' }, t(scene.label))
+          );
+        })
+      ),
+      h('div', {
+        className: 'dws-drop' + (over ? ' is-over' : ''),
+        onDragOver: function (e) { e.preventDefault(); setOver(true); },
+        onDragLeave: function () { setOver(false); },
+        onDrop: onDrop,
+      }, h('span', null, t('dropHint'))),
+      h('div', { className: 'dws-row' },
+        h('button', { type: 'button', className: 'dws-btn', onClick: function () { upload('image/*', true); } }, t('uploadImage')),
+        h('button', { type: 'button', className: 'dws-btn', onClick: function () { upload('video/*', true); } }, t('uploadVideo')),
+        state.library.length > 1 ? h('button', { type: 'button', className: 'dws-btn', onClick: function () { controller.nextWallpaper(); } }, t('nextWallpaper')) : null,
+        state.library.length ? h('button', { type: 'button', className: 'dws-btn dws-btn--danger', onClick: function () { controller.clearLibrary(); } }, t('clearLibrary')) : null
+      ),
+      h('div', { className: 'dws-row' },
+        h('input', {
+          className: 'dws-input', type: 'text', value: url, placeholder: t('urlPlaceholder'),
+          'aria-label': t('urlPlaceholder'),
+          onChange: function (e) { setUrl(e.target.value); },
+          onKeyDown: function (e) { if (e.key === 'Enter') addUrl(); },
+        }),
+        h('button', { type: 'button', className: 'dws-btn', disabled: url.trim() === '', onClick: addUrl }, t('load'))
+      ),
+      flash ? h('span', { className: 'dws-note' + (flash.bad ? ' dws-note--warn' : '') }, flash.text) : null,
+      state.library.length
+        ? h('div', { className: 'dws-lib' }, state.library.map(function (item) {
+            const active = state.source === 'library' && state.mediaId === item.id;
+            const src = libSrc(item.id);
+            return h('div', { key: item.id, className: 'dws-lib__item' + (active ? ' is-active' : '') },
+              h('button', {
+                type: 'button', className: 'dws-lib__thumb', title: item.name,
+                'aria-label': item.name, 'aria-pressed': active ? 'true' : 'false',
+                onClick: function () { controller.selectMedia(item.id); },
+              },
+                src
+                  ? item.mediaType === 'video'
+                    ? h('video', { src: src, muted: true, playsInline: true, style: { width: '100%', height: '100%', objectFit: 'cover' } })
+                    : h('img', { src: src, alt: '', style: { width: '100%', height: '100%', objectFit: 'cover' } })
+                  : null
+              ),
+              h('span', { className: 'dws-lib__tag' }, item.mediaType === 'video' ? '▶' : '▣'),
+              h('div', { className: 'dws-lib__meta' },
+                h('span', { className: 'dws-lib__name', title: item.name }, item.name || formatBytes(item.size)),
+                h('button', { type: 'button', className: 'dws-lib__del', 'aria-label': t('clear'), title: t('clear'), onClick: function () { controller.removeMedia(item.id); } }, '×')
+              )
+            );
+          }))
+        : h('span', { className: 'dws-note' }, t('libraryEmpty')),
+      h('div', { className: 'dws-row' },
+        h(Switch, { checked: state.slideshow.enabled, label: t('slideshow'), onChange: function (v) { patch({ slideshow: Object.assign({}, state.slideshow, { enabled: v }) }); } }),
+        h('span', { className: 'dws-note' }, t('slideshow')),
+        h(Switch, { checked: state.slideshow.shuffle, label: t('slideshowShuffle'), onChange: function (v) { patch({ slideshow: Object.assign({}, state.slideshow, { shuffle: v }) }); } }),
+        h('span', { className: 'dws-note' }, t('slideshowShuffle')),
+        h('input', {
+          className: 'dws-input', type: 'number', min: 1, max: 60, style: { maxWidth: 76 },
+          value: state.slideshow.intervalMin, 'aria-label': t('slideshowInterval'),
+          onChange: function (e) { patch({ slideshow: Object.assign({}, state.slideshow, { intervalMin: clamp(num(e.target.value, 5), 1, 60) }) }); },
+        }),
+        h('span', { className: 'dws-note' }, t('slideshowInterval'))
+      )
+    )
+  );
+}
+
+function EffectsCard(props) {
   const t = props.t;
   const state = props.state;
   const patch = props.patch;
-  return h(
-    'div',
-    { className: 'dws-scene', role: 'group', 'aria-label': t('scenePresets') },
-    SCENES.map(function (scene) {
-      const active = sceneMatches(state, scene);
-      return h(
-        'button',
-        {
-          type: 'button',
-          key: scene.id,
-          className: 'dws-scene__item' + (active ? ' is-active' : ''),
-          'aria-pressed': active ? 'true' : 'false',
-          onClick: function () {
-            patch(scene.values);
-          },
-        },
-        t(scene.label)
-      );
-    })
+  return h('div', { className: 'dws-card' },
+    h('div', { className: 'dws-cardHead' }, h('div', { className: 'dws-cardTitles' },
+      h('div', { className: 'dws-cardTitle' }, t('secEffect')),
+      h('div', { className: 'dws-cardSub' }, t('secEffectSub'))
+    )),
+    h('div', { className: 'dws-cardBody' },
+      h('div', { className: 'dws-progGrid' },
+        h(ProgressField, { label: t('wallOpacity'), value: state.wallOpacity, defaultValue: DEFAULT_SETTINGS.wallOpacity, onChange: function (v) { patch({ wallOpacity: v }); } }),
+        h(ProgressField, { label: t('blur'), value: state.blurPx, defaultValue: DEFAULT_SETTINGS.blurPx, unit: 'px', max: 40, onChange: function (v) { patch({ blurPx: v }); } }),
+        h(ProgressField, { label: t('grain'), value: state.grain, defaultValue: DEFAULT_SETTINGS.grain, onChange: function (v) { patch({ grain: v }); } }),
+        h(ProgressField, { label: t('vignette'), value: state.vignette, defaultValue: DEFAULT_SETTINGS.vignette, onChange: function (v) { patch({ vignette: v }); } }),
+        h(ProgressField, { label: t('glow'), value: state.glow, defaultValue: DEFAULT_SETTINGS.glow, onChange: function (v) { patch({ glow: v }); } })
+      ),
+      h('div', { className: 'dws-field' },
+        h('div', { className: 'dws-field__text' },
+          h('span', { className: 'dws-field__label' }, t('grade')),
+          h('span', { className: 'dws-note' }, t('gradeDesc'))
+        ),
+        h(Segmented, {
+          label: t('grade'), value: state.grade, onChange: function (v) { patch({ grade: v }); },
+          items: [
+            { value: 'none', label: t('gradeNone') },
+            { value: 'cinema', label: t('gradeCinema') },
+            { value: 'warm', label: t('gradeWarm') },
+            { value: 'cool', label: t('gradeCool') },
+            { value: 'mono', label: t('gradeMono') },
+          ],
+        })
+      ),
+      h('div', { className: 'dws-field' },
+        h('div', { className: 'dws-field__text' },
+          h('span', { className: 'dws-field__label' }, t('transition')),
+          h('span', { className: 'dws-note' }, t('transitionDesc'))
+        ),
+        h(Segmented, {
+          label: t('transition'), value: state.transition, onChange: function (v) { patch({ transition: v }); },
+          items: [
+            { value: 'fade', label: t('transFade') },
+            { value: 'zoom', label: t('transZoom') },
+            { value: 'none', label: t('transNone') },
+          ],
+        })
+      ),
+      h(ToggleRow, { label: t('autoScrim'), desc: t('autoScrimDesc'), checked: state.autoScrim, onChange: function (v) { patch({ autoScrim: v }); } }),
+      h(ToggleRow, { label: t('parallax'), desc: t('parallaxDesc'), checked: state.parallax, onChange: function (v) { patch({ parallax: v }); } }),
+      h(ToggleRow, { label: t('timeTint'), desc: t('timeTintDesc'), checked: state.timeTint, onChange: function (v) { patch({ timeTint: v }); } }),
+      h('div', { className: 'dws-row' },
+        h('span', { className: 'dws-note' }, t('contrastNote')),
+        h('button', { type: 'button', className: 'dws-btn', style: { marginLeft: 'auto' }, onClick: function () { props.controller.readable(); } }, t('readable'))
+      )
+    )
   );
 }
 
-function ConfigActions(props) {
+function GlassCard(props) {
+  const t = props.t;
+  const state = props.state;
+  const patch = props.patch;
+  return h('div', { className: 'dws-card' },
+    h('div', { className: 'dws-cardHead' }, h('div', { className: 'dws-cardTitles' },
+      h('div', { className: 'dws-cardTitle' }, t('secAlpha')),
+      h('div', { className: 'dws-cardSub' }, t('secAlphaSub'))
+    )),
+    h('div', { className: 'dws-cardBody' },
+      h('div', { className: 'dws-progGrid' },
+        h(ProgressField, { label: t('baseAlpha'), value: state.baseAlpha, defaultValue: DEFAULT_SETTINGS.baseAlpha, onChange: function (v) { patch({ baseAlpha: v }); } }),
+        h(ProgressField, { label: t('inputAlpha'), value: state.inputAlpha, defaultValue: DEFAULT_SETTINGS.inputAlpha, onChange: function (v) { patch({ inputAlpha: v }); } }),
+        h(ProgressField, { label: t('menuAlpha'), value: state.menuAlpha, defaultValue: DEFAULT_SETTINGS.menuAlpha, onChange: function (v) { patch({ menuAlpha: v }); } }),
+        h(ProgressField, { label: t('glassBlur'), value: state.glassBlur, defaultValue: DEFAULT_SETTINGS.glassBlur, unit: 'px', max: 40, onChange: function (v) { patch({ glassBlur: v }); } })
+      ),
+      h('span', { className: 'dws-note' }, t('contrastNote'))
+    )
+  );
+}
+
+function AdvancedCard(props) {
   const t = props.t;
   const controller = props.controller;
+  const state = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [msg, setMsg] = React.useState(null);
-
   const exportConfig = function () {
     try {
       const text = JSON.stringify(normSettings(controller.getSnapshot()), null, 2);
       const blob = new Blob([text], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = 'dsh-wallpaper-studio.json';
-      a.click();
+      a.href = url; a.download = 'dsh-wallpaper-studio.json'; a.click();
       URL.revokeObjectURL(url);
       setMsg({ text: t('configExported'), bad: false });
-    } catch (err) {
-      setMsg({ text: t('importFailed'), bad: true });
-    }
+    } catch (err) { setMsg({ text: t('importFailed'), bad: true }); }
   };
-
   const importConfig = function () {
     const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'application/json,.json';
+    input.type = 'file'; input.accept = 'application/json,.json';
     input.onchange = function () {
       const file = input.files && input.files[0];
       if (!file) return;
-      file
-        .text()
-        .then(function (text) {
-          const parsed = JSON.parse(text);
-          controller.patch(parsed);
-          setMsg({ text: t('configImported'), bad: false });
-        })
-        .catch(function () {
-          setMsg({ text: t('importFailed'), bad: true });
-        });
+      file.text().then(function (text) {
+        controller.patch(JSON.parse(text));
+        setMsg({ text: t('configImported'), bad: false });
+      }).catch(function () { setMsg({ text: t('importFailed'), bad: true }); });
     };
     input.click();
   };
-
-  return h(
-    'div',
-    { className: 'dws-configRow' },
-    h('button', { type: 'button', className: 'dws-btn', onClick: exportConfig }, t('exportConfig')),
-    h('button', { type: 'button', className: 'dws-btn', onClick: importConfig }, t('importConfig')),
-    msg ? h('span', { className: 'dws-note' + (msg.bad ? ' dws-note--warn' : '') }, msg.text) : null
+  return h('div', { className: 'dws-card' },
+    h('div', { className: 'dws-cardHead' }, h('div', { className: 'dws-cardTitles' },
+      h('div', { className: 'dws-cardTitle' }, t('secAdvanced'))
+    )),
+    h('div', { className: 'dws-cardBody' },
+      h('div', { className: 'dws-field' },
+        h('div', { className: 'dws-field__text' },
+          h('span', { className: 'dws-field__label' }, t('entryLocation')),
+          h('span', { className: 'dws-note' }, t('entryLocationDesc'))
+        ),
+        h(Segmented, {
+          label: t('entryLocation'), value: state.entryLocation,
+          onChange: function (v) { controller.patch({ entryLocation: v }); },
+          items: [
+            { value: 'both', label: t('entryBoth') },
+            { value: 'sidebar', label: t('entrySidebar') },
+            { value: 'settings', label: t('entrySettings') },
+          ],
+        })
+      ),
+      h('div', { className: 'dws-row' },
+        h('button', { type: 'button', className: 'dws-btn', onClick: exportConfig }, t('exportConfig')),
+        h('button', { type: 'button', className: 'dws-btn', onClick: importConfig }, t('importConfig')),
+        h('button', { type: 'button', className: 'dws-btn dws-btn--ghost', onClick: function () { controller.reset(); } }, t('resetAll')),
+        h(SaveStatus, { t: t, controller: controller })
+      ),
+      msg ? h('span', { className: 'dws-note' + (msg.bad ? ' dws-note--warn' : '') }, msg.text) : null,
+      h('span', { className: 'dws-note' }, t('panelHint'))
+    )
   );
 }
 
@@ -1896,642 +2355,229 @@ function SettingsCard(props) {
   const t = props.t;
   const controller = props.controller;
   const state = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const [open, setOpen] = React.useState(true);
-  const [busy, setBusy] = React.useState(false);
-  const [url, setUrl] = React.useState('');
-  const [flash, setFlash] = React.useState(null);
-  const flashTimer = React.useRef(null);
+  const patch = function (p) { controller.patch(p); };
+  const [tab, setTab] = React.useState('wallpaper');
+  const tabs = [
+    { id: 'wallpaper', label: t('tabWallpaper') },
+    { id: 'effects', label: t('tabEffects') },
+    { id: 'glass', label: t('tabGlass') },
+    { id: 'advanced', label: t('tabAdvanced') },
+  ];
+  let body = null;
+  if (tab === 'effects') body = h(EffectsCard, { t: t, state: state, patch: patch, controller: controller });
+  else if (tab === 'glass') body = h(GlassCard, { t: t, state: state, patch: patch });
+  else if (tab === 'advanced') body = h(AdvancedCard, { t: t, controller: controller });
+  else body = h(LibraryCard, { t: t, state: state, patch: patch, controller: controller });
 
-  const patch = function (p) {
-    controller.patch(p);
-  };
-
-  const flashMsg = function (msg, bad, where) {
-    setFlash({ text: msg, bad: bad === true, where: where || 'wallpaper' });
-    if (flashTimer.current) window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(function () {
-      setFlash(null);
-    }, 2200);
-  };
-
-  React.useEffect(function () {
-    return function () {
-      if (flashTimer.current) window.clearTimeout(flashTimer.current);
-    };
-  }, []);
-
-  const pick = function (accept) {
-    return new Promise(function (resolve) {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = accept;
-      input.onchange = function () {
-        resolve(input.files && input.files[0] ? input.files[0] : null);
-      };
-      input.click();
-    });
-  };
-
-  const upload = function (accept) {
-    pick(accept).then(function (file) {
-      if (!file) return;
-      setBusy(true);
-      controller.upload(file).then(function (result) {
-        setBusy(false);
-        if (!result || result.ok) return;
-        if (result.reason === 'superseded') return;
-        const map = {
-          fileTooLarge: 'fileTooLarge',
-          unsupportedType: 'unsupportedType',
-          emptyFile: 'emptyFile',
-          storageFailed: 'storageFailed',
-        };
-        flashMsg(t(map[result.reason] || 'uploadFailed'), true, 'wallpaper');
-      });
-    });
-  };
-
-  const media = state.media || { kind: 'none' };
-  const currentName =
-    media.kind === 'upload'
-      ? (media.name || t('current')) + (num(media.size, 0) > 0 ? ' · ' + formatBytes(media.size) : '')
-      : media.kind === 'url'
-      ? media.url
-      : t('none');
-  const bare = props.bare === true;
-
-  return h(
-    'div',
-    { className: 'dws-card' + (bare ? ' dws-card--bare' : '') },
-    bare
-      ? null
-      : h(
-      'div',
-      {
-        className: 'dws-head',
-        onClick: function () {
-          setOpen(!open);
-        },
-      },
-      h('span', { className: 'dws-head__mark' }, h(StudioGlyph, { size: 22 })),
-      h(
-        'div',
-        { className: 'dws-head__tt' },
-        h('span', { className: 'dws-head__title' }, t('nav')),
-        h('span', { className: 'dws-head__sub' }, t('subtitle'))
+  return h('div', { className: 'dws-root ' + (props.bare ? 'dws-stack' : 'dws-card') },
+    props.bare ? null : h('div', { className: 'dws-cardHead' },
+      h('span', { className: 'dws-cardMark' }, h(StudioGlyph, { size: 22 })),
+      h('div', { className: 'dws-cardTitles' },
+        h('div', { className: 'dws-cardTitle' }, t('nav')),
+        h('div', { className: 'dws-cardSub' }, t('subtitle'))
       ),
-      h(
-        'div',
-        { className: 'dws-head__right' },
-        props.canOpenPanel && typeof props.openPanel === 'function'
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'dws-openbtn',
-                title: t('openPanel'),
-                'aria-label': t('openPanel'),
-                onClick: function (e) {
-                  e.stopPropagation();
-                  props.openPanel();
-                },
-              },
-              h(StudioGlyph, { size: 14 }),
-              h('span', null, t('panelShort'))
-            )
-          : null,
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'dws-switch' + (state.enabled ? ' is-on' : ''),
-            role: 'switch',
-            'aria-checked': state.enabled ? 'true' : 'false',
-            'aria-label': t('toggle'),
-            onClick: function (e) {
-              e.stopPropagation();
-              patch({ enabled: !state.enabled });
-            },
-          },
-          h('span', { className: 'dws-switch__knob' })
-        )
+      h('div', { className: 'dws-cardHead__right' },
+        props.canOpenPanel ? h('button', { type: 'button', className: 'dws-btn', onClick: props.openPanel }, t('panel')) : null,
+        h(Switch, { checked: state.enabled, label: t('enabled'), onChange: function (v) { patch({ enabled: v }); } })
       )
     ),
-    open || bare
-      ? h(
-          'div',
-          { className: 'dws-body' },
-          !state.enabled && !bare
-            ? h(
-                'div',
-                { className: 'dws-offBanner' },
-                h('span', null, t('offHint')),
-                h(
-                  'button',
-                  { type: 'button', className: 'dws-btn dws-btn--primary', onClick: function () { patch({ enabled: true }); } },
-                  t('enableWallpaper')
-                )
-              )
-            : null,
-
-          /* ---- 1) 壁纸：左预览，右动作 ---- */
-          h(
-            'div',
-            { className: 'dws-sec' },
-          h(
-            'div',
-            { className: 'dws-sec__title' },
-            t('secWallpaper'),
-              h(
-                'span',
-                { className: 'dws-sec__meta' },
-                (busy ? t('loading') : t('current') + '：' + currentName).slice(0, 60)
-              )
-            ),
-            h(
-              'div',
-              { className: 'dws-pick' },
-              h('div', { className: 'dws-pick__left' }, h(WallpaperPreview, { t: t, media: media, settings: state })),
-              h(
-                'div',
-                { className: 'dws-pick__right' },
-                h(
-                  'div',
-                  { className: 'dws-pick__actions' },
-                  h(
-                    'button',
-                    { type: 'button', className: 'dws-btn', onClick: function () { upload('image/*'); } },
-                    t('uploadImage')
-                  ),
-                  h(
-                    'button',
-                    { type: 'button', className: 'dws-btn', onClick: function () { upload('video/*'); } },
-                    t('uploadVideo')
-                  ),
-                  media.kind !== 'none'
-                    ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dws-btn dws-btn--danger',
-                          onClick: function () {
-                            controller.clearMedia();
-                          },
-                        },
-                        t('clear')
-                      )
-                    : null
-                ),
-                h(
-                  'div',
-                  { className: 'dws-pick__url' },
-                  h('input', {
-                    className: 'dws-input',
-                    type: 'text',
-                    spellCheck: false,
-                    placeholder: t('urlPlaceholder'),
-                    value: url,
-                    onChange: function (e) {
-                      setUrl(e.target.value);
-                    },
-                  }),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dws-btn',
-                      disabled: url.trim() === '',
-                      onClick: function () {
-                        const v = url.trim();
-                        if (v === '') return;
-                        const parsed = normalizeWallpaperUrl(v);
-                        if (!parsed.ok) {
-                          flashMsg(t(parsed.reason), true, 'wallpaper');
-                          return;
-                        }
-                        patch({ media: { kind: 'url', url: parsed.url, mediaType: parsed.mediaType } });
-                        setUrl('');
-                      },
-                    },
-                    t('load')
-                  )
-                ),
-                flash && flash.where === 'wallpaper'
-                  ? h(
-                      'span',
-                      { className: 'dws-note' + (flash.bad ? ' dws-note--warn' : '') },
-                      flash.text
-                    )
-                  : h(
-                      'details',
-                      { className: 'dws-details' },
-                      h('summary', null, t('uploadHintShort')),
-                      h('span', { className: 'dws-note' }, t('uploadHint'))
-                    )
-              )
-            )
-          ),
-
-          h(
-            'div',
-            { className: 'dws-fitRow' },
-            h('span', { className: 'dws-prog__label' }, t('fit')),
-            h(FitControl, { t: t, state: state, patch: patch })
-          ),
-
-          /* ---- 2) 数值区：两块并排（宽屏两列） ---- */
-          h(
-            'div',
-            { className: 'dws-panels' },
-
-            /* 2a) 背景效果：每项都是「进度条 + 输入框」 */
-            h(
-              'div',
-              { className: 'dws-sec' },
-          h(
-            'div',
-            { className: 'dws-sec__title' },
-            t('secEffect')
-              ),
-              h(
-                'div',
-                { className: 'dws-progGrid' },
-                h(ProgressField, {
-                  label: t('wallOpacity'),
-                  value: state.wallOpacity,
-                  min: 0,
-                  max: 100,
-                  onChange: function (v) { patch({ wallOpacity: v }); },
-                }),
-                h(ProgressField, {
-                  label: t('blur'),
-                  value: state.blurPx,
-                  min: 0,
-                  max: 40,
-                  unit: 'px',
-                  onChange: function (v) { patch({ blurPx: v }); },
-                }),
-                h(ProgressField, {
-                  label: t('uiBlur'),
-                  value: state.uiBlurPx,
-                  min: 0,
-                  max: 40,
-                  unit: 'px',
-                  onChange: function (v) { patch({ uiBlurPx: v }); },
-                }),
-                h(ProgressField, {
-                  label: t('scrim'),
-                  value: state.scrim,
-                  min: 0,
-                  max: 100,
-                  onChange: function (v) { patch({ scrim: v }); },
-                })
-              )
-            ),
-
-            /* 2b) 界面通透：四档透明度都用进度条 + 输入框 */
-            h(
-              'div',
-              { className: 'dws-sec' },
-          h(
-            'div',
-            { className: 'dws-sec__title' },
-            t('secAlpha')
-              ),
-              h(
-                'div',
-                { className: 'dws-progGrid' },
-                h(ProgressField, {
-                  label: t('baseAlpha'),
-                  value: state.baseAlpha,
-                  min: 0,
-                  max: 100,
-                  onChange: function (v) { patch({ baseAlpha: v }); },
-                }),
-                h(ProgressField, {
-                  label: t('surfaceAlpha'),
-                  value: state.surfaceAlpha,
-                  min: 0,
-                  max: 100,
-                  onChange: function (v) { patch({ surfaceAlpha: v }); },
-                }),
-                h(ProgressField, {
-                  label: t('inputAlpha'),
-                  value: state.inputAlpha,
-                  min: 0,
-                  max: 100,
-                  onChange: function (v) { patch({ inputAlpha: v }); },
-                }),
-                h(ProgressField, {
-                  label: t('menuAlpha'),
-                  value: state.menuAlpha,
-                  min: 0,
-                  max: 100,
-                  onChange: function (v) { patch({ menuAlpha: v }); },
-                })
-              )
-            )
-          ),
-
-          /* ---- 3) 页脚：恢复默认 + 说明 ---- */
-          h(
-            'div',
-            { className: 'dws-foot' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dws-btn dws-btn--ghost',
-                onClick: function () { controller.reset(); },
+    h('div', { className: props.bare ? 'dws-stack' : 'dws-cardBody' },
+      h(HeroCard, { t: t, state: state, patch: patch, controller: controller }),
+      h('div', { className: 'dws-tabsWrap' },
+        h('div', { className: 'dws-tabs', role: 'tablist', 'aria-label': t('title') },
+          tabs.map(function (item) {
+            const active = item.id === tab;
+            return h('button', {
+              type: 'button', key: item.id, role: 'tab', tabIndex: active ? 0 : -1,
+              'aria-selected': active ? 'true' : 'false',
+              className: 'dws-tab' + (active ? ' is-active' : ''),
+              onClick: function () { setTab(item.id); },
+              onKeyDown: function (e) {
+                const idx = tabs.findIndex(function (x) { return x.id === tab; });
+                let next = -1;
+                if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+                else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+                else if (e.key === 'Home') next = 0;
+                else if (e.key === 'End') next = tabs.length - 1;
+                if (next < 0) return;
+                e.preventDefault();
+                setTab(tabs[next].id);
+                const el = e.currentTarget.parentElement && e.currentTarget.parentElement.children[next];
+                if (el && el.focus) el.focus();
               },
-              t('resetAll')
-            ),
-            h(SaveStatus, { t: t, controller: controller })
-          )
-        )
-      : null
-  );
-}
-
-/* 左侧栏面板页：同一个控制器、同一份设置，摊成一张全宽控制面板。 */
-function StudioPanel(props) {
-  const t = props.t;
-  const controller = props.controller;
-  const state = React.useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const close = typeof props.close === 'function' ? props.close : function () {};
-  return h(
-    'div',
-    { className: 'dws-page' },
-    h(
-      'div',
-      { className: 'dws-page__inner' },
-      h(
-        'div',
-        { className: 'dws-hero' },
-        h('div', { className: 'dws-hero__mark' }, h(StudioGlyph, { size: 22 })),
-        h(
-          'div',
-          { className: 'dws-hero__tt' },
-          h('h1', { className: 'dws-hero__title' }, t('nav')),
-          h('p', { className: 'dws-hero__sub' }, t('subtitle'))
-        ),
-        h(
-          'div',
-          { className: 'dws-hero__actions' },
-          h(
-            'button',
-            { type: 'button', className: 'dws-btn dws-btn--ghost', onClick: close },
-            t('closePanel')
-          ),
-          h(
-            'div',
-            { className: 'dws-hero__switch' },
-            h('span', null, t('toggle')),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dws-switch' + (state.enabled ? ' is-on' : ''),
-                role: 'switch',
-                'aria-checked': state.enabled ? 'true' : 'false',
-                'aria-label': t('toggle'),
-                title: t('toggle'),
-                onClick: function () {
-                  controller.patch({ enabled: !state.enabled });
-                },
-              },
-              h('span', { className: 'dws-switch__knob' })
-            )
-          )
+            }, item.label);
+          })
         )
       ),
-      state.enabled
-        ? null
-        : h(
-            'div',
-            { className: 'dws-banner' },
-            h('span', { className: 'dws-note' }, t('offHint')),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dws-btn dws-btn--primary',
-                onClick: function () {
-                  controller.patch({ enabled: true });
-                },
-              },
-              t('enableWallpaper')
-            )
-          ),
-      h(
-        'div',
-        { className: 'dws-sec' },
-        h('div', { className: 'dws-sec__title' }, t('scenePresets')),
-        h(ScenePresets, { t: t, state: state, patch: controller.patch }),
-        h(ConfigActions, { t: t, controller: controller })
-      ),
-      h(SettingsCard, { t: t, controller: controller, bare: true }),
-      h('p', { className: 'dws-note' }, t('panelHint'))
+      body
     )
   );
 }
 
-/* 设置页：只渲染壁纸卡片。
- *
- * 用工厂而不是普通组件：宿主渲染 `settings.section` 时只透传 `{ close }`，
- * 其余 props 靠槽位 `inject` 注入 —— 那条链路一旦拿不到值，组件里读
- * `props.t(...)` 就会 TypeError，React 直接把整块内容区卸载成空白。
- * 这里改成闭包捕获 t / controller，组件本身不依赖任何注入值。
- */
-function makeSettingsPage(deps) {
-  var t = deps.t;
-  var controller = deps.controller;
+function StudioPanel(props) {
+  const t = props.t;
+  const close = typeof props.close === 'function' ? props.close : function () {};
+  return h('div', { className: 'dws-page' },
+    h('div', { className: 'dws-row', style: { marginBottom: 16 } },
+      h('h1', { style: { fontSize: 20, margin: 0, color: 'var(--dsw-alias-label-primary)' } }, t('title')),
+      h('button', { type: 'button', className: 'dws-btn dws-btn--ghost', style: { marginLeft: 'auto' }, onClick: close }, t('closePanel'))
+    ),
+    h(SettingsCard, { t: t, controller: props.controller, bare: true })
+  );
+}
 
+function makeSettingsPage(deps) {
   return function SettingsPage() {
-    return h(
-      'div',
-      { className: 'dws-settingsPage' },
-      h(SettingsCard, {
-        t: t,
-        controller: controller,
-        bare: true,
-      })
+    return h('div', { className: 'dws-settingsPage' },
+      h(SettingsCard, { t: deps.t, controller: deps.controller, bare: true })
     );
   };
 }
 
-
-/* ======================================================================
- * 插件导出（闭包工厂的返回值 = 浏览器 fiber 的插件模块表）
- * ==================================================================== */
-
+/* Plugin exports and slot registrations. */
 exports.name = PLUGIN_ID;
-exports.inject = ['slots', 'locale', 'layout'];
+exports.inject = ['slots', 'locale', 'layout', 'theme'];
 
 exports.apply = function apply(ctx) {
-  ensureBaseStyle();
+  try { if (typeof document !== 'undefined' && /^DWS/.test(document.title)) document.title = 'DeepSeek Harness'; } catch (err) {}
+  const warn = function () {
+    try {
+      if (ctx && ctx.logger && typeof ctx.logger.warn === 'function') ctx.logger.warn.apply(ctx.logger, arguments);
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn.apply(console, arguments);
+    } catch (err) { /* logging must never break activation */ }
+  };
 
-  const store = createStore(loadSettings());
-  const controller = createController(store, {
-    warn: function () {
-      if (ctx && ctx.logger && typeof ctx.logger.warn === 'function') {
-        ctx.logger.warn.apply(ctx.logger, arguments);
-      }
-    },
-  });
+  let store;
+  try { store = createStore(loadSettings()); }
+  catch (err) { warn('[dsh-wallpaper-studio] load settings failed', err); store = createStore(Object.assign({}, DEFAULT_SETTINGS)); }
 
-  /* 文案：左侧栏面板行、面板页与卡片按钮共用同一份词典 */
-  var t = typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : function (key) { return key; };
+  const themeService = (function () {
+    try { return typeof ctx.get === 'function' ? ctx.get('theme') : null; } catch (err) { return null; }
+  })();
+  try { document.documentElement.setAttribute('data-dws-debug', JSON.stringify({ hasTheme: !!themeService, keys: themeService ? Object.keys(themeService).slice(0, 20) : [], hasOverride: !!(themeService && typeof themeService.overrideTokens === 'function') })); } catch (e) {}
 
-  /* 布局服务负责「主区面板」；旧宿主没有它时只保留设置卡片，退化不报错。 */
+  const controller = createController(store, { warn: warn });
+  const t = typeof ctx.locale.bind === 'function' ? ctx.locale.bind(NS) : function (key) { return key; };
+
+  /* 1) Locale first, so labels resolve from the very first projection. */
+  ctx.effect(function () {
+    return ctx.locale.register(NS, { zh: zh, en: en });
+  }, 'dsh-wallpaper-studio:locale');
+
   function layoutService() {
-    try {
-      return typeof ctx.get === 'function' ? ctx.get('layout') : null;
-    } catch (err) {
-      return null;
-    }
+    try { return typeof ctx.get === 'function' ? ctx.get('layout') : null; } catch (err) { return null; }
   }
-
-  /* 合成后的设置页：闭包捕获 t / controller，组件不依赖宿主注入。 */
-  var SettingsPage = makeSettingsPage({
-    t: t,
-    controller: controller,
-  });
-
-  /* 底部「面板」入口：左侧栏那个独立图标已经收掉，改由卡头这个按钮打开整页面板。 */
   function openPanel() {
-    try {
-      var layout = layoutService();
-      if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(PANEL_ID);
-    } catch (err) {
-      /* 主区面板还没注册时保持原状 */
-    }
+    try { const l = layoutService(); if (l && typeof l.selectPanel === 'function') l.selectPanel(PANEL_ID); } catch (err) {}
   }
-
   function closePanel() {
-    try {
-      var layout = layoutService();
-      if (layout && typeof layout.selectPanel === 'function') layout.selectPanel(null);
-    } catch (err) {
-      /* 无布局服务时保持面板打开 */
-    }
+    try { const l = layoutService(); if (l && typeof l.selectPanel === 'function') l.selectPanel(null); } catch (err) {}
   }
 
-  /* 首次投影 + 卸载时还原原生外观 */
-  ctx.effect(
-    function () {
-      applyAll(store.get());
-      return function () {
-        teardown();
-      };
-    },
-    'dsh-wallpaper-studio:apply'
-  );
-
-  /* 词典：设置卡片靠它拿文案（locale 必需） */
-  ctx.effect(
-    function () {
-      return ctx.locale.register(NS, { zh: zh, en: en });
-    },
-    'dsh-wallpaper-studio:locale'
-  );
-
-  /* 主卡片：插件 → 已安装插件 → 本插件
-   *
-   * 槽位名要跟着宿主版本走（0.2.x 换过一次名，写死任意一代都会静默不显示）：
-   *  - 有 `dsh-client-ui-plugin-manager` 的宿主：走 `plugins.item`，它是插件详情页里
-   *    每个包自己的配置页（宿主按 `only: 包 id` 过滤，所以 options.id 必须等于包名）；
-   *  - 更早的宿主（前端指南里的写法）：走 `settings.plugin.item`（keyed，key=命名空间）；
-   *  - 读不到 boot graph 时两个都注册 —— `slots.inject` 对未声明的槽位只是静默等待，
-   *    没被声明的那个永远不会渲染，不会出现两张卡片。
-   */
-  function hostHasPluginManager() {
-    try {
-      var boot = typeof window !== 'undefined' && window.__DSH_BOOT__;
-      if (!boot || !boot.entries || typeof boot.entries.some !== 'function') return null;
-      return boot.entries.some(function (e) {
-        return e && e.id === '@deepseek-ai/dsh-client-ui-plugin-manager';
+  /* 2) Static slots: plugin detail page + full console panel.
+   * Registered BEFORE any wallpaper side effect so a runtime problem in the
+   * engine can never hide the settings card or its off switch. */
+  ctx.slots.inject('plugins.bundle.config', function () {
+    return ctx.slots.register({ name: 'plugins.bundle.config', key: PLUGIN_ID, locale: NS }, function BundleConfig() {
+      const l = layoutService();
+      return h(SettingsCard, {
+        t: t, controller: controller, bare: true,
+        canOpenPanel: !!(l && typeof l.selectPanel === 'function'),
+        openPanel: openPanel,
       });
-    } catch (err) {
-      return null;
+    });
+  });
+
+  ctx.slots.inject('main', function () {
+    return ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, function Panel() {
+      return h(StudioPanel, { t: t, controller: controller, close: closePanel });
+    });
+  });
+
+  const SettingsPage = makeSettingsPage({ t: t, controller: controller });
+  const SidebarGlyph = function SidebarGlyph(props) {
+    return h(StudioGlyph, { size: (props && props.size) || 16 });
+  };
+
+  /* 3) Entry location: both / sidebar only / settings only.
+   * At least one entry always remains, so the console is always reachable. */
+  let disposeSettings = null;
+  let disposeIcon = null;
+  let disposeSidebar = null;
+  function syncEntryLocations(location) {
+    const wantSidebar = location === 'both' || location === 'sidebar';
+    const wantSettings = location === 'both' || location === 'settings';
+    if (wantSidebar && !disposeSidebar) {
+      disposeSidebar = ctx.slots.inject('sidebar.panellist', function () {
+        return ctx.slots.register(
+          { name: 'sidebar.panellist', id: PANEL_ID, order: 70, label: function () { return t('nav'); }, locale: NS },
+          SidebarGlyph
+        );
+      });
+    } else if (!wantSidebar && disposeSidebar) {
+      try { disposeSidebar(); } catch (err) { warn('[dsh-wallpaper-studio] sidebar entry dispose failed', err); }
+      disposeSidebar = null;
+    }
+    if (wantSettings && !disposeSettings) {
+      disposeSettings = ctx.slots.inject('settings.section', function () {
+        return ctx.slots.register(
+          { name: 'settings.section', id: NS, order: 30, label: function () { return t('nav'); }, locale: NS },
+          SettingsPage
+        );
+      });
+      disposeIcon = ctx.slots.inject('settings.section.icon', function () {
+        return ctx.slots.register({ name: 'settings.section.icon', id: NS }, function SectionIcon(props) {
+          return h(StudioGlyph, { size: (props && props.size) || 16 });
+        });
+      });
+    } else if (!wantSettings && disposeSettings) {
+      try { disposeSettings(); if (disposeIcon) disposeIcon(); } catch (err) { warn('[dsh-wallpaper-studio] settings entry dispose failed', err); }
+      disposeSettings = null;
+      disposeIcon = null;
     }
   }
+  let lastEntryLocation = store.get().entryLocation || 'both';
+  ctx.effect(function () {
+    syncEntryLocations(lastEntryLocation);
+    const unsubscribe = store.subscribe(function () {
+      const next = store.get().entryLocation || 'both';
+      if (next !== lastEntryLocation) {
+        lastEntryLocation = next;
+        syncEntryLocations(next);
+      }
+    });
+    return function () {
+      try { unsubscribe(); } catch (err) {}
+      try { if (disposeSidebar) disposeSidebar(); } catch (err) {}
+      try { if (disposeSettings) disposeSettings(); } catch (err) {}
+      try { if (disposeIcon) disposeIcon(); } catch (err) {}
+      disposeSidebar = null; disposeSettings = null; disposeIcon = null;
+    };
+  }, 'dsh-wallpaper-studio:entries');
 
-  function registerCardSlot(name, identity, order) {
-    ctx.slots.inject(name, function () {
-      var options = {
-        name: name,
-        locale: NS,
-        label: 'wallpaperStudio', /* locale 键：插件页标签文案 */
-        order: order,
-        inject: function () {
-          var layout = layoutService();
-          return {
-            controller: controller,
-            /* 只有宿主提供布局服务时才显示「在左侧栏打开」按钮 */
-            canOpenPanel: !!(layout && typeof layout.selectPanel === 'function'),
-            openPanel: openPanel,
-          };
-        },
-      };
-      options[identity] = NS;
-      return ctx.slots.register(options, SettingsCard);
+  /* 4) Wallpaper engine is isolated: a failure here is logged, never fatal. */
+  ctx.effect(function () {
+    try { applyAll(store.get(), themeService, controller); }
+    catch (err) { warn('[dsh-wallpaper-studio] apply failed', err); }
+    return function () {
+      try { teardown(); } catch (err) { warn('[dsh-wallpaper-studio] teardown failed', err); }
+    };
+  }, 'dsh-wallpaper-studio:apply');
+
+  /* Theme switches change body[data-ds-dark-theme]; re-sync scrim and re-grade.
+   * Scheme change is the only signal here, so overrideTokens cannot re-enter. */
+  let lastScheme = null;
+  if (ctx.on) {
+    ctx.on('theme/change', function (snapshot) {
+      const scheme = snapshot && snapshot.active ? snapshot.active.colorScheme : null;
+      if (themeBusy) return;
+      if (scheme && scheme !== lastScheme) {
+        lastScheme = scheme;
+        try { refreshThemeLayer(store.get(), themeService); applyPatch(store.get(), themeService, controller); }
+        catch (err) { warn('[dsh-wallpaper-studio] theme sync failed', err); }
+      }
+      scheduleForegroundScan();
     });
   }
 
-  var HAS_PLUGIN_MANAGER = hostHasPluginManager();
-  /* 0.2.x：`plugins.bundle.config` 是「已安装插件 → 本包详情页」里该包自己的配置区，
-     按包名 keyed（宿主用 entryKey: pkg.name 取）。注意别用 plugins.item —— 那是
-     「内置插件」卡片列表的槽位，会把整张卡片塞进列表里。 */
-  if (HAS_PLUGIN_MANAGER !== false) registerCardSlot('plugins.bundle.config', 'key', 0);
-  if (HAS_PLUGIN_MANAGER !== true) registerCardSlot('settings.plugin.item', 'key', 100);
-
-  /* 设置侧栏唯一入口：壁纸设置页。
-   *
-   * label 传函数而不是字符串：宿主用 `resolveSlotLabel` 取值（是函数就调用），
-   * 传字符串会原样显示成键名；宿主 rows 的 getSnapshot 依赖 locale.revision，
-   * 切语言时这个函数会被重新求值。
-   *
-   * 不用 `inject`：宿主渲染 section 时只透传 `{ close }`，而这条链路任何一环
-   * 拿不到值时组件里的 `props.t(...)` 就会 TypeError，React 会把整块内容区卸载
-   * 成空白（曾经就是这么白屏的）。SettingsPage 由 makeSettingsPage 闭包捕获
-   * t / controller，不依赖任何注入值。 */
-  ctx.slots.inject('settings.section', function () {
-    return ctx.slots.register(
-      {
-        name: 'settings.section',
-        id: NS,
-        order: 30,
-        label: function () {
-          return t('nav');
-        },
-        locale: NS,
-      },
-      SettingsPage
-    );
-  });
-  ctx.slots.inject('settings.section.icon', function () {
-    return ctx.slots.register({ name: 'settings.section.icon', id: NS }, function SectionIcon(props) {
-      return h(StudioGlyph, { size: (props && props.size) || 16 });
-    });
-  });
-
-  /* 主区面板页面：左侧栏不再有独立入口，只由设置卡片的「面板」按钮打开。
-     仍注册 main 槽位（key 固定），这样打开时布局服务能把它渲染到主区。 */
-  ctx.slots.inject('main', function () {
-    return ctx.slots.register(
-      {
-        name: 'main',
-        key: PANEL_ID,
-        locale: NS,
-        inject: function () {
-          return {
-            controller: controller,
-            close: closePanel,
-          };
-        },
-      },
-      StudioPanel
-    );
-  });
 };

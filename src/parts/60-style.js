@@ -1,179 +1,152 @@
-/* ======================================================================
- * 静态样式表（插件自己的命名空间 dws-*，不写裸选择器覆盖宿主）
- * ==================================================================== */
+/* Namespaced stylesheet: wallpaper layer + studio design system. */
+const SHEET = `/* Namespaced stylesheet: wallpaper layer + studio design system. */
+#dws-bg{position:fixed;inset:-48px;z-index:0;pointer-events:none;overflow:hidden;background-color:var(--dws-base-color,transparent);}
+#dws-bg .dws-stage{position:absolute;inset:0;opacity:var(--dws-wall-opacity,1);transform:translate3d(var(--dws-px,0px),var(--dws-py,0px),0);transition:transform .5s var(--dws-ease,cubic-bezier(.22,.61,.36,1)),opacity .35s ease;will-change:transform;}
+#dws-bg .dws-media{position:absolute;inset:0;background-position:center;background-repeat:no-repeat;background-size:cover;filter:blur(var(--dws-blur,0px)) var(--dws-grade,none);opacity:0;transition:opacity .8s cubic-bezier(.22,.61,.36,1);}
+#dws-bg .dws-media.is-in{opacity:1;}
+#dws-bg[data-transition="zoom"] .dws-media{transform:scale(1.06);transition:opacity .8s cubic-bezier(.22,.61,.36,1),transform 1.1s cubic-bezier(.22,.61,.36,1);}
+#dws-bg[data-transition="zoom"] .dws-media.is-in{transform:scale(1);}
+#dws-bg[data-transition="none"] .dws-media{transition:none;}
+#dws-bg .dws-live,#dws-bg video.dws-video{display:none;}
+#dws-bg[data-kind="scene"] canvas.dws-live{display:block;position:absolute;inset:0;width:100%;height:100%;filter:blur(var(--dws-blur,0px)) var(--dws-grade,none);}
+#dws-bg[data-kind="video"] video.dws-video{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(var(--dws-blur,0px)) var(--dws-grade,none);}
+#dws-bg .dws-tint{position:absolute;inset:0;background:var(--dws-tint,transparent);mix-blend-mode:soft-light;}
+#dws-bg .dws-glow{position:absolute;inset:0;opacity:var(--dws-glow,0);mix-blend-mode:screen;background:radial-gradient(58% 52% at 16% 12%,rgba(var(--dws-accent,120,150,255),.55),transparent 72%),radial-gradient(46% 46% at 86% 82%,rgba(var(--dws-accent,120,150,255),.38),transparent 70%);transition:opacity .4s ease;}
+#dws-bg .dws-scrim{position:absolute;inset:0;background:rgba(255,255,255,var(--dws-scrim,0));}
+body[data-ds-dark-theme] #dws-bg .dws-scrim{background:rgba(6,8,14,var(--dws-scrim,0));}
+#dws-bg .dws-vignette{position:absolute;inset:0;opacity:var(--dws-vignette,0);background:radial-gradient(ellipse at center,transparent 42%,rgba(0,0,0,.62) 100%);}
+#dws-bg .dws-grain{position:absolute;inset:0;opacity:var(--dws-grain,0);mix-blend-mode:overlay;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.6'/></svg>");background-size:140px 140px;}
 
-const SHEET = `
-#${LAYER_ID}{position:fixed;inset:-48px;z-index:0;pointer-events:none;overflow:hidden;background-color:var(--dws-base-color,#111318);}
-#${LAYER_ID}::before{content:"";position:absolute;inset:0;background-image:var(--dws-bg-image,none);background-position:center;background-repeat:var(--dws-repeat,no-repeat);background-size:var(--dws-fit,cover);opacity:var(--dws-wall-opacity,1);filter:blur(var(--dws-blur,0px));transition:opacity .22s ease,filter .22s ease,background-size .22s ease;}
-#${LAYER_ID}>video{display:none;}
-#${LAYER_ID}[data-video]>video{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:var(--dws-wall-opacity,1);filter:blur(var(--dws-blur,0px));transition:opacity .22s ease,filter .22s ease;}
-#${LAYER_ID}[data-video]::before{display:none;}
-#${LAYER_ID}::after{content:"";position:absolute;inset:0;pointer-events:none;background:rgba(255,255,255,var(--dws-scrim,0));}
-body[data-ds-dark-theme] #${LAYER_ID}::after,body[data-theme="dark"] #${LAYER_ID}::after,html[data-theme="dark"] #${LAYER_ID}::after{background:rgba(6,8,14,var(--dws-scrim,0));}
-
-/* 壁纸生效时把宿主的整页底挖空，让壁纸透出来。
- *
- * 层级不用负 z-index：z-index:-1 的固定层在某些宿主 / 皮肤下会被背景填充压到
- * 看不见（DOM 里有、一个像素都不显示）。改用「壁纸和 #root 都进定位层，靠 DOM
- * 顺序决定前后」： #dws-bg 是 body 的第一个子节点，#root 在它后面，两者
- * z-index 都是 0，于是 #root 天然画在壁纸之上；而挂到 body 的浮层（菜单、弹窗
- * portal）也在 #root 之后，仍然在最上面。绝不使用 z-index:1，那会把 portal
- * 压到应用底下。
- * 壁纸层 pointer-events:none，抬高不会挡住任何交互。 */
+/* Background cutout: only geometry, never token !important. */
 html[data-dws-active]{background:transparent!important;}
 html[data-dws-active] body{background-color:transparent!important;}
 html[data-dws-active] #root{position:relative;z-index:0;background-color:transparent!important;}
+html[data-dws-active] [class*="_frame"],html[data-dws-active] [class*="_centerCol"]{background:transparent!important;}
 html[data-dws-active][data-windows-titlebar] [class*="_frame"]{background:transparent!important;}
 html[data-dws-active][data-windows-titlebar] [class*="_frame"]::before{background:transparent!important;}
-/* 界面磨砂：只模糊「面板背后」那一层壁纸，壁纸本身保持清晰。宿主（DockKit
-   / dsh-client-ui-layout）把面板画在 [class*="_tabHost_"] / [class*="_sidebarCol"] /
-   [class*="_rightbarCol"] / [class*="_bottomRow"] 上，类名形态是 _tabHost_<hash>_<line>，
-   取语义片段即可命中，不依赖 hash，宿主升级后依然有效。 */
-html[data-dws-active] :is([class*="_tabHost_"],[class*="_sidebarCol"],[class*="_rightbarCol"],[class*="_bottomRow"],[class*="_float_"]){-webkit-backdrop-filter:blur(var(--dws-ui-blur,0px));backdrop-filter:blur(var(--dws-ui-blur,0px));}
-/* 输入区并入同一档磨砂。之前漏了它，输入框和面板的模糊量因此对不上：
-   面板有 backdrop-filter、输入卡没有，视觉上就像「输入框更清楚」。
-   宿主里输入区带 _composer* / _inputScroll* 类名，另外再认 [data-composer-card]
-   这个语义标法，宿主换类名也不会漏。 */
-html[data-dws-active] :is([class*="_composer"],[class*="_input"],[data-composer-card],[data-input-scroll]){-webkit-backdrop-filter:blur(var(--dws-ui-blur,0px));backdrop-filter:blur(var(--dws-ui-blur,0px));}
-/* backdrop-filter 会让元素变成 position:fixed 后代的包含块，而浮窗面板（_float_）正是
-   fixed 定位：只要某列/某面板里存在浮窗（_floatingCell_），就摘掉它的磨砂，
-   免得浮窗被推到偏移位置。 */
-html[data-dws-active] :is([class*="_tabHost_"],[class*="_sidebarCol"],[class*="_rightbarCol"],[class*="_bottomRow"]):has([class*="_floatingCell_"]){-webkit-backdrop-filter:none;backdrop-filter:none;}
+/* Optional interface frost: only active when glassBlur > 0. */
+html[data-dws-glass] [class*="_frame"]{-webkit-backdrop-filter:blur(var(--dws-glass-blur,0px)) saturate(1.18);backdrop-filter:blur(var(--dws-glass-blur,0px)) saturate(1.18);}
+html[data-dws-glass] .dws-card{-webkit-backdrop-filter:blur(calc(var(--dws-glass-blur,0px) * .6)) saturate(1.1);backdrop-filter:blur(calc(var(--dws-glass-blur,0px) * .6)) saturate(1.1);}
 
-/* Apple Design 版设置卡片：内容层用分组列表，功能层用胶囊控件；
- * 颜色只标交互，不装饰静态内容；深浅色完全走宿主的语义令牌。 */
-.dws-card,.dws-page{
-  --dws-accent:#007aff;
-  --dws-accent-2:#007aff;
-  --dws-green:#34c759;
-  --dws-red:#ff3b30;
-  --dws-ease:cubic-bezier(.28,.11,.32,1);
-  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",Inter,"Helvetica Neue",Arial,sans-serif;
+/* Design system — text always uses label tokens. */
+.dws-root,.dws-page{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text",Inter,"Helvetica Neue",Arial,"Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased;
+  color:var(--dsw-alias-label-primary);
+  --dws-ease:cubic-bezier(.22,.61,.36,1);
+  --dws-radius:20px;
 }
-.dws-card{margin:0 0 16px;padding:0;border-radius:18px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.12));background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:0 1px 2px rgba(0,0,0,.04);overflow:hidden;container-type:inline-size;container-name:dws-card;}
-.dws-head{display:flex;align-items:center;gap:12px;padding:16px 18px;cursor:pointer;user-select:none;}
-.dws-head__mark{display:grid;place-items:center;width:44px;height:44px;flex:0 0 auto;border-radius:13px;color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-bg-layer-3,#f2f2f7);border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));}
-.dws-head__tt{display:flex;flex-direction:column;gap:3px;min-width:0;}
-.dws-head__title{font-size:17px;line-height:22px;font-weight:600;letter-spacing:-.01em;color:var(--dsw-alias-label-primary,inherit);}
-.dws-head__sub{font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-head__right{margin-left:auto;display:flex;align-items:center;gap:10px;}
-.dws-switch{position:relative;width:51px;height:31px;flex:0 0 auto;border-radius:999px;border:0;background:var(--dsw-alias-bg-layer-3,#e9e9eb);cursor:pointer;transition:background .2s var(--dws-ease);}
-.dws-switch.is-on{background:var(--dws-green);}
-.dws-switch__knob{position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:transform .2s var(--dws-ease);box-shadow:0 3px 8px rgba(0,0,0,.15),0 1px 1px rgba(0,0,0,.08);}
-.dws-switch.is-on .dws-switch__knob{transform:translateX(20px);}
-.dws-switch:focus-visible,.dws-btn:focus-visible,.dws-input:focus-visible,.dws-openbtn:focus-visible{outline:3px solid rgba(0,122,255,.28);outline-offset:2px;}
-.dws-body{padding:0 16px 16px;display:flex;flex-direction:column;gap:14px;}
-.dws-off{padding:0 18px 18px;font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-offBanner{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;background:var(--dsw-alias-bg-layer-3,#f2f2f7);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:12px;line-height:17px;}
-.dws-offBanner>span{flex:1;min-width:0;}
-.dws-sec{display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-1,#fff);}
-.dws-sec__title{display:flex;align-items:center;gap:8px;font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.005em;color:var(--dsw-alias-label-primary,inherit);}
+.dws-page{width:100%;height:100%;max-height:100%;box-sizing:border-box;padding:22px 26px 64px;max-width:1040px;margin:0 auto;align-self:stretch;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l2)) transparent;}
+.dws-page::-webkit-scrollbar{width:10px;height:10px;}
+.dws-page::-webkit-scrollbar-track{background:transparent;}
+.dws-page::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l2,var(--dsw-alias-border-l2));border-radius:999px;border:3px solid transparent;background-clip:padding-box;}
+.dws-settingsPage{padding:4px 2px 28px;width:100%;box-sizing:border-box;}
+.dws-stack{display:flex;flex-direction:column;gap:16px;width:100%;}
 
-/* 设置行：标签、数值胶囊、轨道、边界值。行间用内缩发丝线，不用卡片堆叠。 */
-.dws-prog{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 0;}
-.dws-prog+.dws-prog{border-top:.5px solid var(--dsw-alias-border-l2,rgba(60,60,67,.22));}
-.dws-prog__top{display:flex;align-items:center;gap:12px;min-width:0;}
-.dws-prog__label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary,inherit);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dws-prog__box{margin-left:auto;display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;height:32px;padding:0 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.16));background:var(--dsw-alias-bg-layer-3,#f2f2f7);transition:border-color .18s var(--dws-ease),box-shadow .18s var(--dws-ease);}
-.dws-prog__box:focus-within{border-color:var(--dws-accent);box-shadow:0 0 0 3px rgba(0,122,255,.18);}
-.dws-prog__input{width:46px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary,inherit);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;outline:none;-webkit-appearance:none;appearance:textfield;}
+.dws-card{border-radius:var(--dws-radius);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);overflow:hidden;container-type:inline-size;container-name:dws-card;box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px -18px rgba(0,0,0,.25);}
+.dws-cardHead{display:flex;align-items:center;gap:12px;padding:16px 20px 10px;}
+.dws-cardMark{display:grid;place-items:center;width:40px;height:40px;flex:0 0 auto;border-radius:13px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);}
+.dws-cardTitles{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.dws-cardTitle{font-size:15px;line-height:21px;font-weight:600;letter-spacing:-.01em;color:var(--dsw-alias-label-primary);}
+.dws-cardSub{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-cardHead__right{margin-left:auto;display:flex;align-items:center;gap:10px;}
+.dws-cardBody{padding:4px 20px 20px;display:flex;flex-direction:column;gap:14px;}
+
+/* Hero */
+.dws-hero{display:grid;grid-template-columns:minmax(200px,1.05fr) minmax(220px,1fr);gap:20px;align-items:center;}
+@container dws-card (max-width:620px){.dws-hero{grid-template-columns:1fr;}}
+.dws-hero__preview{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);display:grid;place-items:center;box-shadow:0 10px 30px -18px rgba(0,0,0,.45);}
+.dws-hero__media,.dws-hero__live{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.dws-hero__empty{font-size:12px;color:var(--dsw-alias-label-secondary);}
+.dws-hero__badge{position:absolute;left:10px;bottom:10px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l1);max-width:72%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-hero__kind{position:absolute;right:10px;top:10px;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);}
+.dws-hero__side{display:flex;flex-direction:column;gap:12px;min-width:0;}
+.dws-hero__name{font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-hero__meta{font-size:12px;color:var(--dsw-alias-label-secondary);}
+
+/* Switch */
+.dws-switch{position:relative;width:51px;height:31px;flex:0 0 auto;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);cursor:pointer;transition:background .2s var(--dws-ease);padding:0;}
+.dws-switch.is-on{background:var(--dsw-alias-brand-primary);border-color:transparent;}
+.dws-switch__knob{position:absolute;top:2px;left:2px;width:25px;height:25px;border-radius:50%;background:var(--dws-solid-dsw-alias-bg-layer-1,var(--dsw-alias-bg-layer-1));box-shadow:0 2px 6px rgba(0,0,0,.18);transition:transform .2s var(--dws-ease),background .2s ease;}
+.dws-switch.is-on .dws-switch__knob{transform:translateX(20px);background:var(--dsw-alias-label-primary-foreground);}
+
+/* Buttons */
+.dws-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;transition:opacity .16s var(--dws-ease),transform .16s var(--dws-ease),background .16s ease;}
+.dws-btn:hover{opacity:.86;}
+.dws-btn:active{transform:scale(.97);}
+.dws-btn[disabled]{opacity:.42;cursor:default;transform:none;}
+.dws-btn--primary{background:var(--dsw-alias-brand-primary);border-color:transparent;color:var(--dsw-alias-label-primary-foreground);}
+.dws-btn--ghost{background:transparent;border-color:transparent;color:var(--dsw-alias-brand-primary);}
+.dws-btn--danger{color:var(--dsw-alias-state-error-primary);}
+.dws-btn--sm{min-height:28px;padding:0 11px;font-size:12px;}
+.dws-input{flex:1;min-width:0;min-height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:13px;font-family:inherit;outline:none;box-sizing:border-box;}
+.dws-input::placeholder{color:var(--dsw-alias-label-secondary);}
+.dws-input:focus{border-color:var(--dsw-alias-brand-primary);}
+.dws-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.dws-row__label{font-size:13px;color:var(--dsw-alias-label-primary);}
+.dws-note{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);}
+.dws-note--warn{color:var(--dsw-alias-state-error-primary);}
+.dws-banner{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);}
+.dws-banner>span{flex:1;}
+.dws-field{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.dws-field__text{display:flex;flex-direction:column;gap:2px;min-width:160px;flex:1;}
+.dws-field__label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);}
+
+/* ProgressField */
+.dws-prog{display:flex;flex-direction:column;gap:7px;min-width:0;padding:9px 0;}
+.dws-prog+.dws-prog{border-top:.5px solid var(--dsw-alias-border-l1);}
+.dws-prog__top{display:flex;align-items:center;gap:10px;min-width:0;}
+.dws-prog__label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-prog__box{margin-left:auto;display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;height:30px;padding:0 9px;border-radius:9px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);}
+.dws-prog__box:focus-within{border-color:var(--dsw-alias-brand-primary);}
+.dws-prog__input{width:42px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;outline:none;-webkit-appearance:none;appearance:textfield;font-family:inherit;}
 .dws-prog__input::-webkit-outer-spin-button,.dws-prog__input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
-.dws-prog__unit{font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-prog__track{position:relative;height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-3,#e5e5ea);cursor:pointer;touch-action:none;overflow:visible;}
-.dws-prog__fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--dws-accent);transition:width .1s linear;}
-.dws-prog__thumb{position:absolute;top:50%;width:20px;height:20px;margin-left:-10px;transform:translateY(-50%);border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none;transition:left .1s linear;}
-.dws-prog__track:focus-visible{outline:3px solid rgba(0,122,255,.28);outline-offset:4px;}
-.dws-prog__foot{display:flex;align-items:center;gap:6px;font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.3));}
+.dws-prog__unit{font-size:11px;color:var(--dsw-alias-label-secondary);}
+.dws-prog__track{position:relative;height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);cursor:pointer;touch-action:none;}
+.dws-prog__fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--dsw-alias-brand-primary);transition:width .08s linear;}
+.dws-prog__thumb{position:absolute;top:50%;width:16px;height:16px;margin-left:-8px;transform:translateY(-50%);border-radius:50%;background:var(--dsw-alias-bg-layer-1);border:2px solid var(--dsw-alias-brand-primary);box-shadow:0 1px 4px rgba(0,0,0,.16);pointer-events:none;transition:left .08s linear;}
+.dws-prog__foot{display:flex;align-items:center;gap:6px;font-size:10px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);}
 .dws-prog__foot>span:last-child{margin-left:auto;}
+.dws-prog__reset{border:0;background:transparent;padding:0 4px;font:inherit;color:var(--dsw-alias-label-secondary);cursor:pointer;border-radius:4px;}
+.dws-prog__reset:hover{color:var(--dsw-alias-label-primary);}
 .dws-progGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 24px;}
 
-.dws-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.14));background:var(--dsw-alias-bg-layer-3,#f2f2f7);color:var(--dsw-alias-label-primary,inherit);font-size:13px;font-weight:500;cursor:pointer;transition:opacity .18s var(--dws-ease),transform .18s var(--dws-ease),background .18s var(--dws-ease);}
-.dws-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(60,60,67,.09));}
-.dws-btn:active{opacity:.8;transform:scale(.97);}
-.dws-btn--ghost{background:transparent;border-color:transparent;color:var(--dws-accent);}
-.dws-btn--primary{background:var(--dws-accent);color:#fff;border-color:transparent;}
-.dws-btn--danger{color:var(--dws-red);}
-.dws-btn[disabled]{opacity:.42;cursor:default;transform:none;}
-.dws-input{flex:1;min-height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.16));background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);font-size:13px;outline:none;min-width:0;}
-.dws-input:focus{border-color:var(--dws-accent);box-shadow:0 0 0 3px rgba(0,122,255,.18);}
-.dws-note{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-note--warn{color:var(--dws-red);}
-.dws-segment{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--dsw-alias-bg-layer-3,#e5e5ea);}
-.dws-segment__item{min-height:28px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:12px;font-weight:500;cursor:pointer;transition:background .18s var(--dws-ease),color .18s var(--dws-ease),box-shadow .18s var(--dws-ease);}
-.dws-segment__item.is-active{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);box-shadow:0 1px 3px rgba(0,0,0,.1);}
-.dws-segment__item:focus-visible{outline:3px solid rgba(0,122,255,.28);outline-offset:1px;}
-.dws-fitRow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
-.dws-fitRow>.dws-segment{margin-left:auto;}
-.dws-scene{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.dws-scene__item{min-height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.14));background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:12px;font-weight:500;cursor:pointer;}
-.dws-scene__item.is-active{border-color:var(--dws-accent);color:var(--dws-accent);box-shadow:0 0 0 2px rgba(0,122,255,.12);}
-.dws-configRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.dws-configRow>.dws-note{margin-left:auto;}
-.dws-settingsPage{display:flex;flex-direction:column;gap:18px;padding:4px 0 32px;}
-.dws-settingsPage .dws-card--bare{margin:0;}
-.dws-files{display:flex;flex-wrap:wrap;gap:8px;}
+/* Segmented, tabs, chips */
+.dws-segment{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l1);}
+.dws-segment__item{min-height:28px;padding:0 13px;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;cursor:pointer;font-family:inherit;}
+.dws-segment__item.is-active{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 1px 3px rgba(0,0,0,.08);}
+.dws-tabs{display:inline-flex;align-items:center;gap:4px;padding:4px;border-radius:14px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);max-width:100%;overflow-x:auto;scrollbar-width:none;}
+.dws-tabs::-webkit-scrollbar{display:none;}
+.dws-tab{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 15px;border:0;border-radius:10px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:500;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .16s var(--dws-ease),color .16s var(--dws-ease);}
+.dws-tab:hover{color:var(--dsw-alias-label-primary);}
+.dws-tab.is-active{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 1px 2px rgba(0,0,0,.06),0 0 0 .5px var(--dsw-alias-border-l2);}
+.dws-tabsWrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.dws-scenes{display:flex;gap:8px;flex-wrap:wrap;}
+.dws-scene{padding:6px 13px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;cursor:pointer;font-family:inherit;transition:border-color .16s ease,color .16s ease;}
+.dws-scene.is-active{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);}
 
-/* 壁纸预览：静态上是内容卡，圆角与媒体比例统一；状态胶囊只承载文字。 */
-.dws-preview{position:relative;width:100%;aspect-ratio:16/9;min-height:150px;border-radius:16px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-3,#f2f2f7);display:flex;align-items:center;justify-content:center;}
-.dws-preview__media{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background-size:cover;background-position:center;}
-.dws-preview__none{position:relative;font-size:13px;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.3));}
-.dws-preview__tag{position:absolute;left:12px;bottom:12px;min-height:26px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;font-size:12px;font-weight:500;color:#fff;background:rgba(0,0,0,.48);-webkit-backdrop-filter:blur(12px) saturate(160%);backdrop-filter:blur(12px) saturate(160%);}
+/* Live scene tiles */
+.dws-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;}
+.dws-tile{position:relative;display:flex;flex-direction:column;gap:0;padding:0;border-radius:14px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);cursor:pointer;font-family:inherit;text-align:left;transition:transform .16s var(--dws-ease),border-color .16s ease;}
+.dws-tile:hover{transform:translateY(-1px);}
+.dws-tile.is-active{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary);}
+.dws-tile__swatch{display:block;width:100%;aspect-ratio:16/9;}
+.dws-tile__name{padding:8px 10px;font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary);}
 
-/* 左侧栏面板页：分组列表布局，页面背景是内容层；没有玻璃卡片堆叠。 */
-.dws-page{display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto;background:var(--dsw-alias-bg-base,#f2f2f7);color:var(--dsw-alias-label-primary,inherit);}
-.dws-page__inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:1040px;margin:0 auto;box-sizing:border-box;padding:28px clamp(20px,4vw,48px) 56px;}
-.dws-hero{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
-.dws-hero__mark{display:grid;place-items:center;width:52px;height:52px;flex:0 0 auto;border-radius:15px;color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-bg-layer-2,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));}
-.dws-hero__tt{display:flex;flex-direction:column;gap:3px;min-width:0;}
-.dws-hero__title{margin:0;font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em;color:var(--dsw-alias-label-primary,inherit);}
-.dws-hero__sub{margin:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-hero__actions{display:flex;align-items:center;gap:10px;margin-left:auto;}
-.dws-hero__switch{display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-2,#fff);}
-.dws-hero__switch>span{font-size:13px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dws-banner{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-2,#fff);}
-.dws-banner .dws-note{margin-right:auto;font-size:13px;}
-.dws-openbtn{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-size:13px;cursor:pointer;}
-.dws-openbtn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(60,60,67,.09));color:var(--dsw-alias-label-primary,inherit);}
+/* Dropzone */
+.dws-drop{display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px;padding:10px 14px;border-radius:14px;border:1px dashed var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;text-align:center;transition:border-color .16s ease,background .16s ease;}
+.dws-drop.is-over{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary);}
 
-.dws-card--bare{margin:0;background:transparent;border:0;border-radius:0;overflow:visible;box-shadow:none;}
-.dws-card--bare .dws-body{display:flex;flex-direction:column;gap:14px;padding:0;}
-.dws-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start;}
-.dws-card--bare .dws-sec{gap:14px;padding:16px 18px;border-radius:16px;border:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.1));background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 1px 2px rgba(0,0,0,.03);}
-.dws-card--bare .dws-sec__title{font-size:15px;font-weight:600;}
-.dws-card--bare .dws-sec__meta{margin-left:auto;min-width:0;font-size:12px;font-weight:400;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.3));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Library grid */
+.dws-lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:10px;}
+.dws-lib__item{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);}
+.dws-lib__item.is-active{border:2px solid var(--dsw-alias-brand-primary);}
+.dws-lib__thumb{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border:0;padding:0;background:var(--dsw-alias-bg-layer-3);cursor:pointer;}
+.dws-lib__meta{display:flex;align-items:center;gap:4px;padding:5px 7px;}
+.dws-lib__name{flex:1;min-width:0;font-size:11px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dws-lib__del{width:22px;height:22px;flex:0 0 auto;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-state-error-primary);cursor:pointer;font-size:13px;line-height:20px;}
+.dws-lib__tag{position:absolute;left:6px;top:6px;padding:2px 6px;border-radius:999px;font-size:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);}
 
-.dws-pick{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px;align-items:stretch;}
-.dws-pick__left{display:flex;min-width:0;}
-.dws-pick__left>.dws-preview{height:100%;min-height:150px;aspect-ratio:auto;}
-.dws-pick__right{display:flex;flex-direction:column;gap:10px;min-width:0;justify-content:center;}
-.dws-pick__actions{display:flex;flex-wrap:wrap;gap:8px;}
-.dws-pick__url{display:flex;gap:8px;align-items:center;}
-
-.dws-foot{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:0 2px;}
-.dws-foot>.dws-note{flex:1 1 240px;min-width:0;}
-.dws-details{border-top:1px solid var(--dsw-alias-border-l2,rgba(60,60,67,.14));padding-top:10px;}
-.dws-details>summary{cursor:pointer;font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));list-style:none;}
-.dws-details>summary::-webkit-details-marker{display:none;}
-.dws-details>summary::before{content:"›";display:inline-block;margin-right:5px;transform:rotate(90deg);transition:transform .18s var(--dws-ease);}
-.dws-details[open]>summary::before{transform:rotate(-90deg);}
-.dws-details .dws-note{margin-top:8px;}
-
-@container dws-card (max-width:620px){
-  .dws-pick{grid-template-columns:1fr;}
-  .dws-pick__left>.dws-preview{min-height:132px;aspect-ratio:16/9;}
-  .dws-progGrid{grid-template-columns:1fr;}
-  .dws-fitRow>.dws-segment{margin-left:0;width:100%;justify-content:space-between;}
-  .dws-segment__item{flex:1;}
-}
-@media (max-width:900px){.dws-hero__actions{width:100%;margin-left:0;justify-content:flex-end;}}
-@media (prefers-reduced-motion:reduce){
-  .dws-switch,.dws-switch__knob,.dws-btn,.dws-prog__fill,.dws-prog__thumb,.dws-segment__item,.dws-scene__item,.dws-details>summary::before{transition:none!important;}
-}
-
-/* 设置卡片里的实心按钮 / 胶囊改为透明底，让壁纸透出来。
- * 由 markGlassButtons() 只给「计算背景为实色」的按钮打标，避免误伤本来就透明的 ghost / link。 */
-html[data-dws-active] [data-dws-glass]{background:transparent!important;background-image:none!important;color:var(--dsw-alias-label-primary)!important;}
-/* 图片生成插件的设置卡片挂在插件详情页（不在设置弹窗里），单独兜底。 */
-html[data-dws-active] .dsh-ig-save{background:transparent!important;background-image:none!important;color:var(--dsw-alias-label-primary)!important;}
+:is(.dws-btn,.dws-switch,.dws-input,.dws-prog__track,.dws-segment__item,.dws-scene,.dws-tab,.dws-tile,.dws-lib__thumb,.dws-lib__del):focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;}
+@media (prefers-reduced-motion:reduce){.dws-btn,.dws-switch,.dws-switch__knob,.dws-tab,.dws-tile{transition:none;}}
 `;

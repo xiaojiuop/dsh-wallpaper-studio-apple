@@ -1,0 +1,25 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const src = fs.readFileSync(path.join(root, 'src/client.js'), 'utf8');
+const checks = [];
+const ok = (name, v) => checks.push([name, !!v]);
+const forbidden = ['--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-brand-primary', '--dsw-alias-state-error-primary', '--dsw-alias-border-l1', '--dsw-alias-border-l2'];
+ok('no forbidden token in ALPHA_TOKENS', !forbidden.some(t => new RegExp("'" + t + "':").test(src.slice(src.indexOf('const ALPHA_TOKENS'), src.indexOf('const ALPHA_TOKEN_NAMES')))));
+ok('theme overrideTokens used', /themeService\.overrideTokens\(PLUGIN_ID/.test(src));
+ok('theme layer disposed', /disposeThemeLayer/.test(src) && /themeDisposer\(\)/.test(src));
+ok('foreground compat restored', /restoreForegroundTokens/.test(src));
+ok('foreground guard covers style sheets + inline styles', /adoptedStyleSheets/.test(src) && /querySelectorAll\('\[style\]'\)/.test(src));
+ok('foreground guard covers fill/stroke', /'fill', 'stroke'/.test(src));
+ok('no white literal text on translucent surface', !/color:\s*#fff(?:f)?\b/i.test(src));
+ok('plugin text uses label tokens', /color:var\(--dsw-alias-label-primary\)/.test(src));
+ok('auto scrim present', /autoScrim/.test(src) && /sampleImage/.test(src));
+ok('readable preset present', /READABLE_VALUES/.test(src));
+ok('no !important token override', !/::\s*[^;]*!important/.test(src.slice(src.indexOf('function buildOverrideTokens'), src.indexOf('/* Narrow foreground guard'))));
+ok('theme tint only on wallpaper layer', /--dws-tint/.test(src) && !/--dsw-alias-[a-z0-9-]+:\s*[^;]*TINTS/.test(src));
+ok('glass blur only behind ui', /backdrop-filter:blur\(var\(--dws-glass-blur/.test(src) && /data-dws-glass/.test(src));
+ok('foreground colors never overridden by plugin', !/--dsw-alias-label-primary\s*:/.test(src));
+let failed = 0;
+for (const [name, pass] of checks) { console.log((pass ? 'PASS ' : 'FAIL ') + name); if (!pass) failed++; }
+if (failed) process.exit(1);
+console.log('[contrast-check] all ' + checks.length + ' checks passed');

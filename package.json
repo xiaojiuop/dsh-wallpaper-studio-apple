@@ -1,6 +1,7 @@
 {
   "name": "dsh-wallpaper-studio",
-  "version": "0.3.2-apple.3",
+  "version": "1.1.0",
+  "description": "Dynamic wallpaper studio for DeepSeek Harness: six WebGL shader scenes, image/GIF/video/URL wallpapers, colour grades and transitions, a contrast-safe transparency engine and configurable entry locations.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xiaojiuop/dsh-wallpaper-studio-apple.git"
@@ -9,7 +10,6 @@
   "bugs": {
     "url": "https://github.com/xiaojiuop/dsh-wallpaper-studio-apple/issues"
   },
-  "description": "动态壁纸 for DeepSeek Harness (DSH)：Apple HIG 风格设置卡片，上传图片/视频或直链做全屏壁纸，支持填充模式、场景预设、配置导入导出与逐项透明度控制。",
   "author": {
     "name": "xiaojiuop",
     "email": "3262853798@qq.com"
@@ -21,12 +21,14 @@
     "wallpaper",
     "background",
     "transparency",
+    "webgl",
+    "shader",
     "apple-hig"
   ],
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
-  "icon": "./icon.png",
+  "icon": "./icon.svg",
   "engines": {
     "node": ">=22",
     "dsh": "*"
@@ -39,7 +41,7 @@
       "default": "./lib/client.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./icon": "./icon.png",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
@@ -47,8 +49,9 @@
     "lib/index.js",
     "lib/client.js",
     "cordis.patch.yml",
-    "icon.png",
+    "icon.svg",
     "locale/*.json",
+    "docs",
     "src",
     "scripts",
     "README.md",
@@ -65,18 +68,17 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-theme"
       ]
     }
   },
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "build": "node scripts/build-client.mjs",
-    "selfcheck": "node scripts/selfcheck.cjs",
     "check": "node scripts/check-client-bundle.mjs",
+    "selfcheck": "node scripts/selfcheck.cjs",
     "smoke": "node scripts/smoke.mjs",
-    "progress": "node scripts/progress-check.cjs"
+    "progress": "node scripts/progress-check.cjs",
+    "contrast": "node scripts/contrast-check.cjs"
   }
 }

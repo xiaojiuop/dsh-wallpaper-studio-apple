@@ -1,6 +1,7 @@
 {
   "meta": {
-    "title": "Dynamic wallpaper",
-    "description": "Sets an image or video as the whole interface background, with an Apple HIG style settings card, scene presets, and progress-bar controls for background effects and panel transparency."
+    "title": "Dynamic Wallpaper",
+    "description": "Full-screen live wallpapers with a contrast-safe transparency engine: six WebGL shader scenes (Aurora, Silk, Dune, Tide, Nebula, Ember), images, GIFs, video, direct URLs, media library, slideshow, colour grades, switch transitions and time-of-day grade. Only background tokens change, so text stays legible.",
+    "detail": "docs/DETAIL.md"
   }
 }

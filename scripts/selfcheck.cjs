@@ -1,355 +1,113 @@
-// 离线自检：用最小 DOM / React 桩加载 lib/client.js，跑一次 apply()，
-// 断言纯壁纸版本的产物符合预期（壁纸层、alias 令牌、槽位注册），
-// 并确认 Islands 浮岛皮肤已经彻底摘除。
-// 用法：node scripts/selfcheck.cjs
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const ROOT = path.join(__dirname, '..');
-const bundle = fs.readFileSync(path.join(ROOT, 'lib', 'client.js'), 'utf8');
-
-/* ---------------- 最小 DOM ---------------- */
-function makeStyle() {
-  return { id: '', dataset: {}, textContent: '' };
-}
-function makeEl(tag) {
-  const styleMap = Object.create(null);
-  return {
-    tagName: tag,
-    id: '',
-    dataset: {},
-    style: {
-      setProperty(k, v) {
-        styleMap[k] = v;
-      },
-      getPropertyValue(k) {
-        return styleMap[k];
-      },
-      removeProperty(k) {
-        delete styleMap[k];
-      },
-    },
-    attributes: {},
-    children: [],
-    isConnected: true,
-    setAttribute(k, v) {
-      this.attributes[k] = String(v);
-    },
-    removeAttribute(k) {
-      delete this.attributes[k];
-    },
-    getAttribute(k) {
-      return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
-    },
-    remove() {},
-    append(child) {
-      this.children.push(child);
-    },
-    appendChild(child) {
-      this.children.push(child);
-    },
-    addEventListener() {},
-    removeEventListener() {},
-    contains() {
-      return false;
-    },
-    querySelector() {
-      return null;
-    },
-    querySelectorAll() {
-      return [];
-    },
-    matches() {
-      return false;
-    },
-    closest() {
-      return null;
-    },
-    getBoundingClientRect() {
-      return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
-    },
-    classList: {
-      add() {},
-      remove() {},
-      toggle() {},
-      contains() {
-        return false;
-      },
-    },
-    load() {},
-    pause() {},
-    play() {
-      return Promise.resolve();
-    },
-    insertBefore(child, _ref) {
-      this.children.unshift(child);
-      return child;
-    },
-  };
-}
-
-const stylesById = Object.create(null);
-const head = {
-  children: [],
-  append(el) {
-    this.children.push(el);
-    if (el.id) stylesById[el.id] = el;
-  },
-  appendChild(el) {
-    this.append(el);
-  },
-};
-const bodyEl = makeEl('body');
-const documentStub = {
-  head,
-  body: bodyEl,
-  documentElement: makeEl('html'),
-  getElementById(id) {
-    return stylesById[id] || null;
-  },
-  createElement(tag) {
-    const el = makeEl(tag);
-    if (tag === 'style') stylesById.__pending = el;
-    return el;
-  },
-  createElementNS(_ns, tag) {
-    return makeEl(tag);
-  },
-  addEventListener() {},
-  removeEventListener() {},
-  querySelector() {
-    return null;
-  },
-  querySelectorAll() {
-    return [];
-  },
-};
-
-/* style 元素被 append 时按 id 登记 */
-const origCreate = documentStub.createElement;
-documentStub.createElement = function (tag) {
-  const el = origCreate(tag);
-  const origAppend = el.append;
-  el.append = function (c) {
-    origAppend.call(el, c);
-  };
-  return el;
-};
-head.append = function (el) {
-  this.children.push(el);
-  if (el.id) stylesById[el.id] = el;
-};
-
-/* ---------------- localStorage 桩 ---------------- */
-const store = Object.create(null);
-const localStorageStub = {
-  getItem: (k) => (k in store ? store[k] : null),
-  setItem: (k, v) => {
-    store[k] = String(v);
-  },
-  removeItem: (k) => {
-    delete store[k];
-  },
-};
-const sessionStorageStub = {
-  getItem: () => null,
-  setItem: () => {},
-  removeItem: () => {},
-};
-
-/* ---------------- React / ReactDOM 桩 ---------------- */
-const ReactStub = {
-  createElement: () => null,
-  useState: (v) => [v, () => {}],
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const src = fs.readFileSync(path.join(root, 'src/client.js'), 'utf8');
+const stubReact = {
+  createElement: () => ({}),
+  useState: () => [0, () => {}],
   useEffect: () => {},
   useRef: () => ({ current: null }),
-  useSyncExternalStore: (_sub, snap) => snap(),
-  Component: class Component {
-    constructor(props) {
-      this.props = props || {};
-      this.state = {};
-    }
-    setState() {}
-  },
+  useSyncExternalStore: () => ({}),
 };
-const ReactDOMStub = { createPortal: (el) => el };
+const api = new Function('require', 'window', 'document', 'var exports = {}; var module = { exports: exports };\n' + src + '\nreturn {'
+  + 'clamp,num,parseColor,applyAlpha,opaqueColor,colorLuminance,formatBytes,fileKind,isVideoUrl,normalizeWallpaperUrl,' +
+  'normSettings,migrateV1,softenLegacy,DEFAULT_SETTINGS,ALPHA_TOKENS,SCENES,LIVE_SCENES,TINTS,READABLE_VALUES,' +
+  'buildOverrideTokens,foregroundOpaqueValue,captureBasePalette,setBasePalette:function(p){basePalette=p;},' +
+  'vividAccent,timePhase,sceneMatches,createStore,createController,escaped:function(){return typeof SHEET === "string";}' +
+  '};')(n => n === 'react' ? stubReact : null, {}, {});
+const checks = [];
+const eq = (name, a, b) => checks.push([name, a === b]);
+const ok = (name, v) => checks.push([name, !!v]);
 
-/* ---------------- 图标集桩 ---------------- */
-const primitivesStub = new Proxy(
-  {},
-  {
-    get(target, prop) {
-      if (prop === Symbol.toPrimitive || prop === 'then') return undefined;
-      return function IconStub() {
-        return null;
-      };
-    },
-  },
-);
+eq('clamp low', api.clamp(-5, 0, 100), 0);
+eq('clamp high', api.clamp(150, 0, 100), 100);
+eq('applyAlpha hex', api.applyAlpha('#ffffff', 0.5), 'rgba(255,255,255,0.5)');
+eq('applyAlpha rgba', api.applyAlpha('rgba(252, 253, 254, 0.7)', 0.5), 'rgba(252,253,254,0.35)');
+eq('opaqueColor', api.opaqueColor('rgba(252, 253, 254, 0.7)'), 'rgb(252,253,254)');
+eq('fileKind image', api.fileKind({ name: 'a.webp', type: 'image/webp' }), 'image');
+eq('fileKind video', api.fileKind({ name: 'a.mp4', type: '' }), 'video');
+eq('url reject javascript', api.normalizeWallpaperUrl('javascript:alert(1)').ok, false);
+eq('url accept https', api.normalizeWallpaperUrl('https://example.com/bg.jpg').ok, true);
+eq('url video detect', api.normalizeWallpaperUrl('https://example.com/bg.mp4').mediaType, 'video');
+const mig = api.migrateV1({ enabled: true, surfaceAlpha: 60, media: { kind: 'upload', blobId: 'm123', mediaType: 'image', name: 'x.png' } });
+eq('migrate v1 alpha', mig.surfaceAlpha, 60);
+eq('migrate v1 media', mig.mediaId, 'm123');
+eq('migrate v1 library', mig.library.length, 1);
+eq('migrate v1 source', mig.source, 'library');
+eq('migrate v1 version', mig.version, 5);
 
-/* ---------------- 运行 bundle ---------------- */
-let registered = null;
-const sandbox = {
-  console,
-  document: documentStub,
-  window: null,
-  localStorage: localStorageStub,
-  sessionStorage: sessionStorageStub,
-  navigator: { languages: ['zh-CN'], language: 'zh-CN', platform: 'Win32' },
-  setTimeout,
-  clearTimeout,
-  setInterval,
-  clearInterval,
-  requestAnimationFrame: (fn) => setTimeout(fn, 16),
-  cancelAnimationFrame: () => {},
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-  MutationObserver: class {
-    observe() {}
-    disconnect() {}
-  },
-  ResizeObserver: class {
-    observe() {}
-    disconnect() {}
-  },
-  Promise,
-  URL: { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} },
-  indexedDB: null,
-  __ModuleLoader__: {
-    load(spec) {
-      registered = spec;
-    },
-  },
-  require: (id) => {
-    if (id === 'react') return ReactStub;
-    if (id === 'react-dom') return ReactDOMStub;
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub;
-    throw new Error('unexpected require: ' + id);
-  },
-};
-sandbox.window = sandbox;
-sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(bundle, sandbox, { filename: 'lib/client.js' });
+/* v4 defaults & normalization */
+const d = api.normSettings({});
+eq('default source scene', d.source, 'scene');
+eq('default sceneId', d.sceneId, 'aurora');
+eq('default version', d.version, 5);
+eq('default glassBlur', d.glassBlur, 0);
+eq('default grain', d.grain, 0);
+eq('default parallax', d.parallax, false);
+eq('default timeTint', d.timeTint, true);
+eq('clamp grain', api.normSettings({ grain: 500 }).grain, 100);
+eq('clamp glassBlur', api.normSettings({ glassBlur: -3 }).glassBlur, 0);
+eq('unknown scene falls back', api.normSettings({ sceneId: 'nope' }).sceneId, 'aurora');
+eq('library source without id falls back', api.normSettings({ source: 'library', mediaId: 'missing' }).source, 'scene');
+eq('url source without url falls back', api.normSettings({ source: 'url', url: '' }).source, 'scene');
+eq('valid library source kept', api.normSettings({ source: 'library', mediaId: 'a', library: [{ id: 'a', name: 'a', mediaType: 'image' }] }).source, 'library');
+eq('valid url source kept', api.normSettings({ source: 'url', url: 'https://x.test/a.png' }).source, 'url');
+eq('legacy v2 keeps v3+ fields', api.softenLegacy({ version: 2, surfaceAlpha: 100 }).surfaceAlpha, 55);
+eq('v4 untouched by soften', api.softenLegacy({ version: 4, surfaceAlpha: 100 }).surfaceAlpha, 100);
+eq('v4 alpha defaults', d.surfaceAlpha, 50);
 
-if (!registered || registered.id !== 'dsh-wallpaper-studio') {
-  throw new Error('bundle did not register under the expected id');
-}
+/* Theme tokens */
+api.setBasePalette({ light: { '--dsw-alias-bg-layer-1': '#ffffff', '--dsw-alias-bg-base': '#ffffff', '--dsw-specific-menu': 'rgba(252,253,254,0.7)' }, dark: { '--dsw-alias-bg-layer-1': '#1b1c1e', '--dsw-alias-bg-base': '#151517', '--dsw-specific-menu': 'rgba(48,49,54,0.94)' } });
+const tokens = api.buildOverrideTokens(api.normSettings({ surfaceAlpha: 50, baseAlpha: 0, menuAlpha: 50 }));
+eq('override alpha', tokens['--dsw-alias-bg-layer-1'].light, 'rgba(255,255,255,0.5)');
+eq('solid counterpart', tokens['--dws-solid-dsw-alias-bg-layer-1'].dark, 'rgb(27,28,30)');
+eq('menu preserves base alpha', tokens['--dsw-specific-menu'].light, 'rgba(252,253,254,0.35)');
+eq('foreground guard', api.foregroundOpaqueValue('var(--dsw-alias-bg-layer-3, #fff)'), 'var(--dws-solid-dsw-alias-bg-layer-3, #fff)');
+eq('foreground guard untouched', api.foregroundOpaqueValue('var(--dsw-alias-label-primary)'), 'var(--dsw-alias-label-primary)');
+ok('no label override', !Object.keys(tokens).some(k => k.includes('label-primary')));
+eq('entryLocation default', api.normSettings({}).entryLocation, 'both');
+eq('entryLocation sidebar', api.normSettings({ entryLocation: 'sidebar' }).entryLocation, 'sidebar');
+eq('entryLocation invalid fallback', api.normSettings({ entryLocation: 'nope' }).entryLocation, 'both');
 
-const mod = registered.factory((id) => {
-  if (id === 'react') return ReactStub;
-  if (id === 'react-dom') return ReactDOMStub;
-  if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub;
-  throw new Error('unexpected require: ' + id);
-});
+/* Live scenes & helpers */
+eq('live scene count', api.LIVE_SCENES.length, 6);
+ok('live scene ids unique', new Set(api.LIVE_SCENES.map(s => s.id)).size === 6);
+ok('scene presets count', api.SCENES.length === 5);
+ok('tints for all phases', ['morning', 'noon', 'dusk', 'night'].every(k => typeof api.TINTS[k] === 'string'));
+eq('vividAccent returns rgb triplet', api.vividAccent(20, 20, 20).split(',').length, 3);
+ok('vividAccent is vivid', (() => { const [r, g, b] = api.vividAccent(120, 120, 120).split(',').map(Number); return Math.max(r, g, b) - Math.min(r, g, b) > 60; })());
+eq('timePhase morning', api.timePhase(new Date(2026, 0, 1, 7, 0)), 'morning');
+eq('timePhase noon', api.timePhase(new Date(2026, 0, 1, 12, 0)), 'noon');
+eq('timePhase dusk', api.timePhase(new Date(2026, 0, 1, 18, 0)), 'dusk');
+eq('timePhase night', api.timePhase(new Date(2026, 0, 1, 23, 0)), 'night');
+eq('sceneMatches true', api.sceneMatches(api.SCENES[0].values, api.SCENES[0]), true);
+eq('sceneMatches false', api.sceneMatches({}, api.SCENES[0]), false);
+ok('stylesheet present', api.escaped());
 
-/* ---------------- 假 ctx ---------------- */
-const effects = [];
-const registrations = [];
-const injectedScopes = [];
-const ctx = {
-  logger: { warn() {}, info() {}, error() {} },
-  effect(fn) {
-    effects.push(fn);
-  },
-  locale: {
-    bind: () => (k) => k,
-    register: () => () => {},
-    getSnapshot: () => ({ active: 'zh' }),
-    subscribe: () => () => {},
-  },
-  layout: { selectPanel() {} },
-  get: () => ({ selectPanel() {} }),
-  slots: {
-    inject(name, fn) {
-      const res = typeof fn === 'function' ? fn() : null;
-      registrations.push({ name, res });
-    },
-    register(options, component) {
-      return { options, component };
-    },
-  },
-  inject(names, fn) {
-    injectedScopes.push({ names, scope: null });
-    try {
-      fn({ uiWorkspace: {}, workspaces: {}, contextMenus: {}, shortcuts: {} });
-    } catch (err) {
-      /* 服务缺失是可退化路径 */
-    }
-  },
-};
-
-mod.apply(ctx);
-
-/* 跑一次 apply 投影 */
-effects.forEach((fn) => {
-  try {
-    fn();
-  } catch (err) {
-    /* 兼容门等 effect 允许在桩环境里失败 */
-  }
-});
-
-const tokensCss = (stylesById['dws-tokens'] || {}).textContent || '';
-const baseCss = (stylesById['dws-base-style'] || {}).textContent || '';
-const skinTag = head.children.find(
-  (el) => el.dataset && el.dataset.plugin === 'dsh-islands-ui'
-);
-
-const checks = [
-  ['token 样式表已写出', tokensCss.length > 0],
-  ['基础样式表已写出', baseCss.length > 0],
-  ['不再注入 Islands 皮肤样式表', !skinTag],
-  ['不再产出任何 --isl-* 变量', !/--isl-/.test(tokensCss)],
-  ['不再接管 data-islands-ui', !/data-islands-ui/.test(tokensCss)],
-  ['亮色 alias 令牌已写出', /body\{[^}]*--dsw-alias-bg-layer-1:rgba\(/.test(tokensCss)],
-  ['暗色 alias 令牌已写出', /body\[data-ds-dark-theme\][^{]*\{[^}]*--dsw-alias-bg-layer-1:rgba\(/.test(tokensCss)],
-  ['alias 令牌带 !important', /--dsw-alias-bg-layer-1:rgba\([^)]*\)!important/.test(tokensCss)],
-  ['主画布默认不遮底', /--dsw-alias-bg-base:rgba\(255,255,255,0\)!important/.test(tokensCss)],
-  ['面板表面保持半透明', /--dsw-alias-bg-layer-1:rgba\(255,255,255,0\.78\)!important/.test(tokensCss)],
-  ['主题色功能已移除（无强调色令牌）', !/--dsw-alias-brand-primary|--dsw-alias-state-business-primary|--dsw-alias-button-info-fill/.test(tokensCss)],
-  ['已移除 colors 状态', !/settings\.colors|patch\.colors|colors:/.test(bundle)],
-  ['进度条控件已实现（输入框 + 轨道）', /dws-prog__input/.test(bundle) && /dws-prog__track/.test(bundle) && /dws-prog__fill/.test(bundle)],
-  ['进度条保留无障碍滑块语义', /role: 'slider'/.test(bundle) && /aria-valuenow/.test(bundle)],
-  ['已无 range 滑块控件', !/type: 'range'/.test(bundle) && !/dws-slider/.test(bundle)],
-  ['进度条控件容器已注册', /dws-progGrid/.test(bundle)],
-  ['内置渐变已移除', !/data-preset|kind === 'preset'|BUILTIN|dws-drift/.test(bundle)],
-  ['默认壁纸为空', /media: \{ kind: 'none' \}/.test(bundle)],
-  ['填充模式控件已注册', /dws-segment__item/.test(bundle) && /fitCover/.test(bundle)],
-  ['场景预设已注册', /SCENES/.test(bundle) && /sceneRead/.test(bundle)],
-  ['配置导入导出已注册', /exportConfig/.test(bundle) && /importConfig/.test(bundle)],
-  ['按钮扫描已改为观察器', /glassRootObserver/.test(bundle) && !/setInterval\(markGlassButtons/.test(bundle)],
-  ['上传大小上限已声明', /MAX_IMAGE_BYTES/.test(bundle) && /MAX_VIDEO_BYTES/.test(bundle)],
-  ['URL 协议校验已声明', /normalizeWallpaperUrl/.test(bundle) && /parsed\.protocol/.test(bundle)],
-  ['bundle 里不再引用皮肤工厂', !/__islandsSkinFactory/.test(bundle)],
-  ['bundle 只 require react', !/require\((['"])(react-dom|@deepseek-ai\/dsh-client-ui-primitives)\1\)/.test(bundle)],
-  ['合并后的设置分区已注册', registrations.some((r) => r.name === 'settings.section' && r.res && r.res.options && r.res.options.id === 'dsh-wallpaper-studio')],
-  ['设置分区 label 是函数（宿主 resolveSlotLabel）', registrations.some((r) => r.name === 'settings.section' && typeof (r.res.options.label) === 'function')],
-  ['设置分区 label 能取到中文标题', registrations.some((r) => {
-    if (r.name !== 'settings.section') return false;
-    try {
-      return typeof r.res.options.label() === 'string';
-    } catch {
-      return false;
-    }
-  })],
-  ['设置分区不依赖 inject（宿主只透传 close）', registrations.some((r) => r.name === 'settings.section' && r.res.options.inject === undefined)],
-  ['模型选择器槽位已移除', !/conversation\.input\.model/.test(bundle)],
-  ['模型选择器 CSS 已移除', !/isl-effortSlider/.test(bundle)],
-  ['不再注册 sidebar.panellist', !registrations.some((r) => r.name === 'sidebar.panellist')],
-  ['仍注册 main 面板', registrations.some((r) => r.name === 'main')],
-  ['仍注册设置卡片槽位', registrations.some((r) => /plugins\.bundle\.config|settings\.plugin\.item/.test(r.name))],
-  ['壁纸层已插入', bodyEl.children.some((c) => c.id === 'dws-bg')],
-  ['壁纸层被标成启用', documentStub.documentElement.getAttribute('data-dws-active') === ''],
-];
+/* Controller (no DOM): patch, scene select, url validation, reset keeps library */
+const store = api.createStore(api.normSettings({}));
+const ctrl = api.createController(store, {});
+ctrl.patch({ wallOpacity: 42 });
+eq('controller patch', store.get().wallOpacity, 42);
+ctrl.selectScene('tide');
+eq('controller selectScene', store.get().sceneId, 'tide');
+eq('controller selectScene source', store.get().source, 'scene');
+eq('controller addUrl invalid', ctrl.addUrl('ftp://x').ok, false);
+eq('controller addUrl valid', ctrl.addUrl('https://example.com/a.mp4').ok, true);
+eq('controller addUrl sets source', store.get().source, 'url');
+eq('controller addUrl video', store.get().urlMediaType, 'video');
+ctrl.selectScene('dune');
+ctrl.reset();
+eq('reset keeps source', store.get().source, 'scene');
+eq('reset wallOpacity', store.get().wallOpacity, api.DEFAULT_SETTINGS.wallOpacity);
+ctrl.patch({ surfaceAlpha: 20, inputAlpha: 20, menuAlpha: 20, scrim: 5 });
+ctrl.readable();
+eq('readable surface', store.get().surfaceAlpha, 68);
+eq('readable scrim', store.get().scrim, 26);
+eq('readable glass', store.get().glassBlur, 0);
+ok('controller never mutates frozen snapshot', Object.isFrozen(store.get()));
 
 let failed = 0;
-for (const [label, ok] of checks) {
-  console.log((ok ? '  ok   ' : '  FAIL ') + label);
-  if (!ok) failed += 1;
-}
-if (failed) {
-  console.log('\n--- dws-tokens ---\n' + tokensCss.slice(0, 4000));
-  process.exit(1);
-}
-console.log('\nselfcheck passed (' + checks.length + ' checks)');
+for (const [name, pass] of checks) { console.log((pass ? 'PASS ' : 'FAIL ') + name); if (!pass) failed++; }
+if (failed) process.exit(1);
+console.log('[selfcheck] all ' + checks.length + ' checks passed');
